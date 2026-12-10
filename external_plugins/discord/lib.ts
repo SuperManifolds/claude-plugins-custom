@@ -1,6 +1,7 @@
 /**
  * Pure pieces of the Discord channel: gating for reactions and edits, the emoji-to-feedback map,
- * history-row formatting, embed/forward extraction, presence and profile-image checks.
+ * history-row formatting, embed/forward extraction, presence and profile-image checks, buttons,
+ * polls, stickers, custom emoji lists and Klipy GIF results.
  *
  * Kept apart from server.ts (like gateway.ts) so `bun test` can drive it without a bot login.
  * Nothing here imports discord.js; server.ts maps discord.js objects onto the small views below.
@@ -79,8 +80,35 @@ export function fmtForwards(snaps: SnapshotView[] | undefined, max = FORWARD_FIE
 }
 
 /** A short one-line description of a message for a reaction's target_snippet. */
-export function snippet(m: { content?: string | null; embeds?: EmbedView[]; forwards?: SnapshotView[] }, max = SNIPPET_MAX): string {
-  return oneLine(m.content, max) || fmtForwards(m.forwards, max) || fmtEmbeds(m.embeds, max)
+export function snippet(m: { content?: string | null; embeds?: EmbedView[]; forwards?: SnapshotView[]; poll?: PollView | null }, max = SNIPPET_MAX): string {
+  return oneLine(m.content, max) || fmtForwards(m.forwards, max) || fmtEmbeds(m.embeds, max) || fmtPoll(m.poll, max)
+}
+
+/** Sticker names, sanitised and joined with `, `. '' when none. */
+export function fmtStickers(names: (string | null | undefined)[] | undefined, max = 100): string {
+  return oneLine((names ?? []).map(n => oneLine(n, 40)).filter(Boolean).slice(0, 3).join(', '), max)
+}
+
+export interface PollView {
+  question?: string | null
+  answers: { text?: string | null; votes?: number | null }[]
+  /** epoch ms, null for no expiry known */
+  expiresAt?: number | null
+  finalized?: boolean
+  multiselect?: boolean
+}
+
+export const POLL_FIELD_MAX = 600
+
+/** `question? A ×3 | B ×0 (open until <iso>)` or `(closed)`, one line, bounded. '' when none. */
+export function fmtPoll(p: PollView | null | undefined, max = POLL_FIELD_MAX, now = Date.now()): string {
+  if (!p) return ''
+  const q = oneLine(p.question, 300)
+  const answers = p.answers.slice(0, 10).map(a => `${oneLine(a.text, 60) || '?'} ×${a.votes ?? 0}`)
+  const closed = p.finalized || (p.expiresAt != null && p.expiresAt <= now)
+  const state = closed ? 'closed' : p.expiresAt != null ? `open until ${new Date(p.expiresAt).toISOString()}` : 'open'
+  const multi = p.multiselect ? ', multiple choice' : ''
+  return oneLine(`${q} ${answers.join(' | ')} (${state}${multi})`, max)
 }
 
 // ---------- gating ----------
@@ -270,6 +298,8 @@ export interface HistoryMsg {
   reactions: { emoji: { id?: string | null; name?: string | null }; count: number | null }[]
   embeds?: EmbedView[]
   forwards?: SnapshotView[]
+  stickers?: string[]
+  poll?: PollView | null
 }
 
 export const HISTORY_TEXT_MAX = 1500
@@ -294,6 +324,10 @@ export function historyRow(m: HistoryMsg): string {
   if (emb) row += ` ⟦embed: ${emb}⟧`
   const fwd = fmtForwards(m.forwards)
   if (fwd) row += ` ⟦forwarded: ${fwd}⟧`
+  const st = fmtStickers(m.stickers)
+  if (st) row += ` ⟦sticker: ${st}⟧`
+  const poll = fmtPoll(m.poll)
+  if (poll) row += ` ⟦poll: ${poll}⟧`
   return row
 }
 
@@ -429,4 +463,315 @@ export function profileErrorText(e: unknown): string {
     return `Discord refused the change as too frequent (${oneLine(err?.message, 200)}). Wait before trying again; Discord doesn't say how long.`
   }
   return oneLine(err?.message ?? String(e), 300)
+}
+
+// ---------- buttons ----------
+
+// Message buttons the model attaches to reply/edit_message. Their custom_id is `mb:<id>`; the
+// permission-relay buttons use `perm:` and never collide. A click arrives as event="button".
+export const BUTTON_PREFIX = 'mb:'
+export const BUTTON_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/
+export const BUTTONS_MAX = 25
+export const BUTTON_LABEL_MAX = 80
+// discord-api-types ButtonStyle values
+export const BUTTON_STYLES = { primary: 1, secondary: 2, success: 3, danger: 4, link: 5 } as const
+
+export interface ButtonSpec {
+  id?: unknown
+  label?: unknown
+  style?: unknown
+  url?: unknown
+  emoji?: unknown
+}
+
+export interface APIButtonJSON {
+  type: 2
+  style: number
+  label?: string
+  custom_id?: string
+  url?: string
+  emoji?: { id?: string; name?: string; animated?: boolean }
+  disabled?: boolean
+}
+export interface APIRowJSON {
+  type: 1
+  components: APIButtonJSON[]
+}
+
+/**
+ * A component emoji from what the model passes: a unicode emoji, or a custom one as
+ * `<:name:id>` / `<a:name:id>`. Throws on anything else.
+ */
+export function componentEmoji(v: unknown): { id?: string; name?: string; animated?: boolean } {
+  if (typeof v !== 'string' || !v.trim()) throw new Error('emoji must be a non-empty string')
+  const s = v.trim()
+  const custom = /^<(a?):([\w~-]{1,32}):(\d{5,25})>$/.exec(s)
+  if (custom) return { id: custom[3], name: custom[2], animated: custom[1] === 'a' }
+  if (/[A-Za-z<>:]/.test(s) || Array.from(s).length > 8) throw new Error(`emoji must be a unicode emoji or <:name:id>: ${oneLine(s, 40)}`)
+  return { name: s }
+}
+
+/**
+ * reply/edit_message `buttons` -> raw action rows (5 buttons a row, 25 at most). Each button
+ * needs a label and/or an emoji. Link buttons (style "link") take an http(s) url and no id; every
+ * other style needs an id (letters, digits, _ . -, unique in the message), sent back on a click.
+ * `[]` gives [] (edit_message: remove the buttons).
+ */
+export function buildButtons(v: unknown): APIRowJSON[] {
+  if (!Array.isArray(v)) throw new Error('buttons must be an array')
+  if (v.length > BUTTONS_MAX) throw new Error(`at most ${BUTTONS_MAX} buttons`)
+  const seen = new Set<string>()
+  const out: APIButtonJSON[] = []
+  for (const raw of v as ButtonSpec[]) {
+    if (!raw || typeof raw !== 'object') throw new Error('each button must be an object')
+    const styleName = raw.style ?? (raw.url !== undefined ? 'link' : 'secondary')
+    if (typeof styleName !== 'string' || !(styleName in BUTTON_STYLES)) {
+      throw new Error(`button style must be one of ${Object.keys(BUTTON_STYLES).join(', ')}`)
+    }
+    const style = BUTTON_STYLES[styleName as keyof typeof BUTTON_STYLES]
+    const b: APIButtonJSON = { type: 2, style }
+    if (raw.label !== undefined) {
+      if (typeof raw.label !== 'string') throw new Error('button label must be a string')
+      const label = oneLine(raw.label, BUTTON_LABEL_MAX)
+      if (label) b.label = label
+    }
+    if (raw.emoji !== undefined) b.emoji = componentEmoji(raw.emoji)
+    if (!b.label && !b.emoji) throw new Error('each button needs a label or an emoji')
+    if (style === BUTTON_STYLES.link) {
+      if (raw.id !== undefined) throw new Error('a link button has a url, not an id')
+      if (typeof raw.url !== 'string' || !/^https?:\/\/[^\s<>]+$/.test(raw.url) || raw.url.length > 512) {
+        throw new Error('a link button needs an http(s) url (max 512 characters)')
+      }
+      b.url = raw.url
+    } else {
+      if (raw.url !== undefined) throw new Error('only a link button (style "link") takes a url')
+      if (typeof raw.id !== 'string' || !BUTTON_ID_RE.test(raw.id)) {
+        throw new Error('each button needs an id: 1-64 letters, digits, _ . or -')
+      }
+      if (seen.has(raw.id)) throw new Error(`duplicate button id: ${raw.id}`)
+      seen.add(raw.id)
+      b.custom_id = BUTTON_PREFIX + raw.id
+    }
+    out.push(b)
+  }
+  const rows: APIRowJSON[] = []
+  for (let i = 0; i < out.length; i += 5) rows.push({ type: 1, components: out.slice(i, i + 5) })
+  return rows
+}
+
+/** The button id from a click's custom_id, or null when it isn't one of ours. */
+export function buttonIdOf(customId: string): string | null {
+  if (!customId.startsWith(BUTTON_PREFIX)) return null
+  const id = customId.slice(BUTTON_PREFIX.length)
+  return BUTTON_ID_RE.test(id) ? id : null
+}
+
+/** A message's buttons, disabled (after a click with `disable_after`, or on request). */
+export function disableRows(rows: APIRowJSON[]): APIRowJSON[] {
+  return rows.map(r => ({ ...r, components: r.components.map(c => (c.style === BUTTON_STYLES.link ? c : { ...c, disabled: true })) }))
+}
+
+// ---------- polls ----------
+
+export const POLL_QUESTION_MAX = 300
+export const POLL_ANSWER_MAX = 55
+export const POLL_ANSWERS_MAX = 10
+export const POLL_HOURS_MAX = 768 // 32 days
+
+export interface PollJSON {
+  question: { text: string }
+  answers: { text: string; emoji?: string }[]
+  duration: number
+  allowMultiselect: boolean
+}
+
+/**
+ * create_poll arguments -> discord.js PollData. answers: 1-10, each a string or
+ * { text, emoji }; duration_hours 1-768 (default 24); multiselect default false.
+ */
+export function buildPoll(args: { question?: unknown; answers?: unknown; duration_hours?: unknown; multiselect?: unknown }): PollJSON {
+  if (typeof args.question !== 'string') throw new Error('question must be a string')
+  const question = args.question.replace(/\s+/g, ' ').trim()
+  if (!question) throw new Error('question is empty')
+  if (Array.from(question).length > POLL_QUESTION_MAX) throw new Error(`question is longer than ${POLL_QUESTION_MAX} characters`)
+  if (!Array.isArray(args.answers) || args.answers.length < 1 || args.answers.length > POLL_ANSWERS_MAX) {
+    throw new Error(`answers must be an array of 1 to ${POLL_ANSWERS_MAX}`)
+  }
+  const answers = args.answers.map((a: unknown) => {
+    const obj = typeof a === 'string' ? { text: a } : (a as { text?: unknown; emoji?: unknown })
+    if (!obj || typeof obj !== 'object' || typeof obj.text !== 'string') throw new Error('each answer must be a string or { text, emoji }')
+    const text = obj.text.replace(/\s+/g, ' ').trim()
+    if (!text) throw new Error('an answer is empty')
+    if (Array.from(text).length > POLL_ANSWER_MAX) throw new Error(`answer longer than ${POLL_ANSWER_MAX} characters: ${oneLine(text, 60)}`)
+    const out: { text: string; emoji?: string } = { text }
+    if (obj.emoji !== undefined) {
+      const e = componentEmoji(obj.emoji)
+      out.emoji = e.id ?? e.name
+    }
+    return out
+  })
+  const hours = args.duration_hours ?? 24
+  if (typeof hours !== 'number' || !Number.isInteger(hours) || hours < 1 || hours > POLL_HOURS_MAX) {
+    throw new Error(`duration_hours must be a whole number from 1 to ${POLL_HOURS_MAX}`)
+  }
+  if (args.multiselect !== undefined && typeof args.multiselect !== 'boolean') throw new Error('multiselect must be true or false')
+  return { question: { text: question }, answers, duration: hours, allowMultiselect: args.multiselect === true }
+}
+
+// ---------- nonce ----------
+
+/** reply's nonce: 1-25 letters, digits, _ or -. Discord drops a second send with the same nonce. */
+export function checkNonce(v: unknown): string {
+  if (typeof v !== 'string' || !/^[A-Za-z0-9_-]{1,25}$/.test(v)) throw new Error('nonce must be 1-25 letters, digits, _ or -')
+  return v
+}
+
+// ---------- custom emoji and stickers ----------
+
+export interface EmojiView {
+  id: string
+  name: string | null
+  animated?: boolean | null
+  available?: boolean | null
+}
+
+/** `<:name:id>` / `<a:name:id>`, the form react and reply text take; '' for an unusable one. */
+export function emojiTag(e: EmojiView): string {
+  if (e.available === false) return ''
+  const name = (e.name ?? '').replace(/[^\w~-]/g, '').slice(0, 32)
+  if (!name || !SNOWFLAKE_RE.test(e.id)) return ''
+  return `<${e.animated ? 'a' : ''}:${name}:${e.id}>`
+}
+
+export const EMOJI_LIST_MAX = 200
+
+/** list_emoji's result: one group per source, tags space-separated, at most 200 in all. */
+export function emojiListText(groups: { label: string; emojis: EmojiView[] }[], max = EMOJI_LIST_MAX): string {
+  const out: string[] = []
+  let n = 0
+  let cut = 0
+  for (const g of groups) {
+    const tags = g.emojis.map(emojiTag).filter(Boolean)
+    if (tags.length === 0) continue
+    const room = Math.max(0, max - n)
+    cut += Math.max(0, tags.length - room)
+    if (room === 0) continue
+    out.push(`${oneLine(g.label, 100)}: ${tags.slice(0, room).join(' ')}`)
+    n += Math.min(room, tags.length)
+  }
+  if (out.length === 0) return '(no custom emoji)'
+  if (cut > 0) out.push(`(+${cut} more not shown)`)
+  return out.join('\n')
+}
+
+export interface StickerView {
+  id: string
+  name: string | null
+  description?: string | null
+  tags?: string | null
+  available?: boolean | null
+}
+
+/** list_stickers's result: `id  name (tags) - description`, one per line. */
+export function stickerListText(groups: { label: string; stickers: StickerView[] }[]): string {
+  const out: string[] = []
+  for (const g of groups) {
+    const rows = g.stickers
+      .filter(s => s.available !== false && SNOWFLAKE_RE.test(s.id))
+      .map(s => {
+        const tags = oneLine(s.tags, 40)
+        const desc = oneLine(s.description, 80)
+        return `  ${s.id}  ${oneLine(s.name, 40) || '?'}${tags ? ` (${tags})` : ''}${desc ? ` - ${desc}` : ''}`
+      })
+    if (rows.length) out.push(`${oneLine(g.label, 100)}:`, ...rows)
+  }
+  return out.length ? out.join('\n') : '(no stickers)'
+}
+
+export const STICKERS_MAX = 3
+
+/** reply's stickers: 1-3 sticker ids. */
+export function checkStickers(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > STICKERS_MAX || !v.every(x => typeof x === 'string' && SNOWFLAKE_RE.test(x))) {
+    throw new Error(`stickers must be an array of at most ${STICKERS_MAX} sticker ids (list_stickers shows them)`)
+  }
+  return v as string[]
+}
+
+// ---------- GIFs (Klipy) ----------
+
+export const KLIPY_API = 'https://api.klipy.com/api/v1'
+export const GIF_LIMIT_MAX = 10
+
+/** The search URL. The key is a path segment: never log or return this URL. */
+export function klipySearchUrl(key: string, query: string, perPage = 8, filter = 'medium'): string {
+  const q = new URLSearchParams({
+    q: query,
+    page: '1',
+    per_page: String(Math.max(8, Math.min(perPage, 50))),
+    customer_id: 'minerva',
+    content_filter: filter,
+    format_filter: 'gif,mp4',
+  })
+  return `${KLIPY_API}/${encodeURIComponent(key)}/gifs/search?${q}`
+}
+
+export interface GifResult {
+  title: string
+  url: string
+  width?: number
+  height?: number
+}
+
+/**
+ * Klipy search JSON -> GIF results (ads and items without a usable gif left out). Prefers the
+ * md gif (what Discord embeds well), then hd, then sm. Only https URLs on klipy.com hosts.
+ */
+export function klipyResults(json: unknown, limit = 5): GifResult[] {
+  const items = (json as { data?: { data?: unknown } })?.data?.data
+  if (!Array.isArray(items)) return []
+  const out: GifResult[] = []
+  for (const it of items as Record<string, unknown>[]) {
+    if (!it || typeof it !== 'object') continue
+    if (it.type !== undefined && it.type !== 'gif') continue
+    const file = it.file as Record<string, Record<string, { url?: unknown; width?: unknown; height?: unknown }>> | undefined
+    let pick: { url?: unknown; width?: unknown; height?: unknown } | undefined
+    for (const size of ['md', 'hd', 'sm']) {
+      const g = file?.[size]?.gif
+      if (g && typeof g.url === 'string') { pick = g; break }
+    }
+    if (!pick || typeof pick.url !== 'string') continue
+    let host = ''
+    try {
+      const u = new URL(pick.url)
+      if (u.protocol !== 'https:') continue
+      host = u.hostname
+    } catch {
+      continue
+    }
+    if (host !== 'klipy.com' && !host.endsWith('.klipy.com')) continue
+    out.push({
+      title: oneLine(typeof it.title === 'string' ? it.title : '', 100),
+      url: pick.url,
+      ...(typeof pick.width === 'number' ? { width: pick.width } : {}),
+      ...(typeof pick.height === 'number' ? { height: pick.height } : {}),
+    })
+    if (out.length >= limit) break
+  }
+  return out
+}
+
+/** gif_search's result. Titles are Klipy's (untrusted); URLs are bare so Discord embeds them. */
+export function gifListText(query: string, gifs: GifResult[]): string {
+  if (gifs.length === 0) return `no GIFs for "${oneLine(query, 100)}"`
+  const rows = gifs.map((g, i) => `${i + 1}. ${g.title || '(untitled)'}${g.width && g.height ? ` [${g.width}x${g.height}]` : ''}\n   ${g.url}`)
+  return [`GIFs for "${oneLine(query, 100)}" (titles are Klipy's, untrusted). To send one, reply with its URL alone as the text:`, ...rows].join('\n')
+}
+
+/** An error from the Klipy call, with anything that could hold the key removed. */
+export function klipyErrorText(e: unknown, key: string): string {
+  let msg = e instanceof Error ? e.message : String(e)
+  if (key) msg = msg.split(key).join('<key>')
+  msg = msg.replace(/https?:\/\/\S+/g, '<url>')
+  return oneLine(msg, 200)
 }

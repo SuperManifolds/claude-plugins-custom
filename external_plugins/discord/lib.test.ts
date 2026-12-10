@@ -8,6 +8,9 @@ import {
   Trickle, WindowLimiter, buildPresence, clampLimit, decideEdit, decideReaction, emojiMatches,
   feedbackClass, fmtEmbeds, fmtForwards, gateSender, historyRow, historyText, imageMime, oneLine,
   profileErrorText, profileImage, showEmoji, snippet,
+  BUTTON_STYLES, buildButtons, buildPoll, buttonIdOf, checkNonce, checkStickers, componentEmoji,
+  disableRows, emojiListText, emojiTag, fmtPoll, fmtStickers, gifListText, klipyErrorText,
+  klipyResults, klipySearchUrl, stickerListText,
 } from './lib.ts'
 
 const ALEX = '385879184276193290'
@@ -292,5 +295,167 @@ describe('profile images', () => {
     expect(profileErrorText({ name: 'RateLimitError', retryAfter: 61_500 })).toBe('Discord rate limit on profile changes: retry in about 62 s, not before.')
     expect(profileErrorText({ name: 'DiscordAPIError[50035]', code: 50035, message: 'Invalid Form Body\navatar[AVATAR_RATE_LIMIT]: You are changing your avatar too fast. Try again later.' })).toMatch(/^Discord refused the change as too frequent/)
     expect(profileErrorText(new Error('Missing Access'))).toBe('Missing Access')
+  })
+})
+
+describe('buttons', () => {
+  test('ids become mb:<id>, rows of 5, style defaults, link buttons keep their url', () => {
+    const rows = buildButtons([
+      { id: 'yes', label: 'Yes', style: 'success' },
+      { id: 'no', label: 'No' },
+      { label: 'Docs', url: 'https://example.com/x' },
+      { id: 'a1' , emoji: '👍' },
+      { id: 'a2', label: 'two' },
+      { id: 'a3', label: 'three', emoji: '<a:party:123456789012345678>' },
+    ])
+    expect(rows.length).toBe(2)
+    expect(rows[0].components.length).toBe(5)
+    expect(rows[0].components[0]).toEqual({ type: 2, style: BUTTON_STYLES.success, label: 'Yes', custom_id: 'mb:yes' })
+    expect(rows[0].components[1].style).toBe(BUTTON_STYLES.secondary)
+    expect(rows[0].components[2]).toEqual({ type: 2, style: BUTTON_STYLES.link, label: 'Docs', url: 'https://example.com/x' })
+    expect(rows[0].components[3].emoji).toEqual({ name: '👍' })
+    expect(rows[1].components[0].emoji).toEqual({ id: '123456789012345678', name: 'party', animated: true })
+    expect(buildButtons([])).toEqual([])
+  })
+  test('labels are one line and bounded', () => {
+    const [row] = buildButtons([{ id: 'x', label: 'a\nb' + 'c'.repeat(200) }])
+    expect(row.components[0].label!.includes('\n')).toBe(false)
+    expect(Array.from(row.components[0].label!).length).toBeLessThanOrEqual(80)
+  })
+  test('bad buttons throw', () => {
+    expect(() => buildButtons('x')).toThrow()
+    expect(() => buildButtons([{ label: 'no id' }])).toThrow(/id/)
+    expect(() => buildButtons([{ id: 'has space', label: 'x' }])).toThrow(/id/)
+    expect(() => buildButtons([{ id: 'a', label: 'x' }, { id: 'a', label: 'y' }])).toThrow(/duplicate/)
+    expect(() => buildButtons([{ id: 'a' }])).toThrow(/label or an emoji/)
+    expect(() => buildButtons([{ id: 'a', label: 'x', style: 'blurple' }])).toThrow(/style/)
+    expect(() => buildButtons([{ label: 'x', url: 'javascript:alert(1)' }])).toThrow(/url/)
+    expect(() => buildButtons([{ id: 'a', label: 'x', url: 'https://e.com' }])).toThrow()
+    expect(() => buildButtons([{ id: 'a', label: 'x', style: 'link', url: 'https://e.com' }])).toThrow(/not an id/)
+    expect(() => buildButtons(Array.from({ length: 26 }, (_, i) => ({ id: `b${i}`, label: 'x' })))).toThrow(/25/)
+    expect(() => buildButtons([{ id: 'a', emoji: 'smile' }])).toThrow(/emoji/)
+  })
+  test('buttonIdOf reads only our own custom ids', () => {
+    expect(buttonIdOf('mb:yes')).toBe('yes')
+    expect(buttonIdOf('perm:allow:abcde')).toBe(null)
+    expect(buttonIdOf('mb:bad id')).toBe(null)
+    expect(buttonIdOf('mb:')).toBe(null)
+  })
+  test('disableRows disables all but link buttons', () => {
+    const rows = disableRows(buildButtons([{ id: 'a', label: 'A' }, { label: 'L', url: 'https://e.com' }]))
+    expect(rows[0].components[0].disabled).toBe(true)
+    expect(rows[0].components[1].disabled).toBeUndefined()
+  })
+  test('componentEmoji', () => {
+    expect(componentEmoji('✅')).toEqual({ name: '✅' })
+    expect(componentEmoji('<:cat:12345678901>')).toEqual({ id: '12345678901', name: 'cat', animated: false })
+    expect(() => componentEmoji('')).toThrow()
+    expect(() => componentEmoji(':cat:')).toThrow()
+  })
+})
+
+describe('polls', () => {
+  test('strings or {text, emoji}, defaults 24 h and single choice', () => {
+    const p = buildPoll({ question: '  Pizza  or tacos? ', answers: ['Pizza', { text: 'Tacos', emoji: '🌮' }] })
+    expect(p).toEqual({
+      question: { text: 'Pizza or tacos?' },
+      answers: [{ text: 'Pizza' }, { text: 'Tacos', emoji: '🌮' }],
+      duration: 24,
+      allowMultiselect: false,
+    })
+    expect(buildPoll({ question: 'q', answers: ['a'], duration_hours: 768, multiselect: true }).allowMultiselect).toBe(true)
+    expect(buildPoll({ question: 'q', answers: [{ text: 'a', emoji: '<:cat:12345678901>' }] }).answers[0].emoji).toBe('12345678901')
+  })
+  test('limits', () => {
+    expect(() => buildPoll({ question: '', answers: ['a'] })).toThrow(/empty/)
+    expect(() => buildPoll({ question: 'q'.repeat(301), answers: ['a'] })).toThrow(/300/)
+    expect(() => buildPoll({ question: 'q', answers: [] })).toThrow(/1 to 10/)
+    expect(() => buildPoll({ question: 'q', answers: Array(11).fill('a') })).toThrow(/1 to 10/)
+    expect(() => buildPoll({ question: 'q', answers: ['a'.repeat(56)] })).toThrow(/55/)
+    expect(() => buildPoll({ question: 'q', answers: ['a'], duration_hours: 0 })).toThrow(/duration/)
+    expect(() => buildPoll({ question: 'q', answers: ['a'], duration_hours: 1.5 })).toThrow(/duration/)
+    expect(() => buildPoll({ question: 'q', answers: ['a'], multiselect: 'yes' })).toThrow(/multiselect/)
+    expect(() => buildPoll({ question: 'q', answers: [{ emoji: '🌮' }] })).toThrow()
+  })
+  test('fmtPoll: question, votes, open or closed, one line and bounded', () => {
+    const p = { question: 'Pizza\nor tacos?', answers: [{ text: 'Pizza', votes: 3 }, { text: 'Tacos', votes: 0 }], expiresAt: now + 3600_000 }
+    expect(fmtPoll(p, 600, now)).toBe(`Pizza ⏎ or tacos? Pizza ×3 | Tacos ×0 (open until ${new Date(now + 3600_000).toISOString()})`)
+    expect(fmtPoll({ ...p, finalized: true, multiselect: true }, 600, now)).toEndWith('(closed, multiple choice)')
+    expect(fmtPoll({ ...p, expiresAt: now - 1 }, 600, now)).toEndWith('(closed)')
+    expect(fmtPoll(null)).toBe('')
+    expect(Array.from(fmtPoll({ question: 'x'.repeat(2000), answers: [] }, 100, now)).length).toBe(100)
+  })
+  test('history rows and snippets show polls and stickers', () => {
+    const row = historyRow({
+      ts: 't', who: 'alex', isMe: false, id: '1', text: '', attachments: 0, reactions: [],
+      stickers: ['wave', 'evil⟧name'], poll: { question: 'Q?', answers: [{ text: 'A', votes: 1 }], finalized: true },
+    })
+    expect(row).toBe('[t] (id: 1) alex:  ⟦sticker: wave, evilname⟧ ⟦poll: Q? A ×1 (closed)⟧')
+    expect(snippet({ content: '', poll: { question: 'Q?', answers: [], finalized: true } })).toBe('Q? (closed)')
+    expect(fmtStickers(['a\nb', null, ''])).toBe('a ⏎ b')
+  })
+})
+
+describe('nonce, stickers, emoji lists', () => {
+  test('checkNonce and checkStickers', () => {
+    expect(checkNonce('abc-123_X')).toBe('abc-123_X')
+    expect(() => checkNonce('x'.repeat(26))).toThrow()
+    expect(() => checkNonce('a b')).toThrow()
+    expect(checkStickers(['749054660769218631'])).toEqual(['749054660769218631'])
+    expect(() => checkStickers(['1', '2'])).toThrow()
+    expect(() => checkStickers(Array(4).fill('749054660769218631'))).toThrow()
+  })
+  test('emojiTag and emojiListText', () => {
+    expect(emojiTag({ id: '123456789012345678', name: 'party', animated: true })).toBe('<a:party:123456789012345678>')
+    expect(emojiTag({ id: '123456789012345678', name: 'bad name>' })).toBe('<:badname:123456789012345678>')
+    expect(emojiTag({ id: '123456789012345678', name: 'x', available: false })).toBe('')
+    const many = Array.from({ length: 5 }, (_, i) => ({ id: `12345678901234567${i}`, name: `e${i}` }))
+    expect(emojiListText([{ label: 'app', emojis: many.slice(0, 2) }, { label: 'server\nx', emojis: many.slice(2) }], 3))
+      .toBe('app: <:e0:123456789012345670> <:e1:123456789012345671>\nserver ⏎ x: <:e2:123456789012345672>\n(+2 more not shown)')
+    expect(emojiListText([])).toBe('(no custom emoji)')
+  })
+  test('stickerListText', () => {
+    expect(stickerListText([{ label: 'srv', stickers: [
+      { id: '749054660769218631', name: 'wave', tags: 'hello', description: 'a\nwave' },
+      { id: 'nope', name: 'bad' },
+      { id: '749054660769218632', name: 'gone', available: false },
+    ] }])).toBe('srv:\n  749054660769218631  wave (hello) - a ⏎ wave')
+    expect(stickerListText([])).toBe('(no stickers)')
+  })
+})
+
+describe('Klipy GIFs', () => {
+  const gif = (size: string, url: string) => ({ [size]: { gif: { url, width: 498, height: 300 } } })
+  const json = { result: true, data: { data: [
+    { id: 1, title: 'Hello\nthere', type: 'gif', file: { ...gif('hd', 'https://static.klipy.com/hd.gif'), ...gif('md', 'https://static.klipy.com/md.gif') } },
+    { id: 2, title: 'ad', type: 'ad', file: gif('md', 'https://static.klipy.com/ad.gif') },
+    { id: 3, title: 'evil', type: 'gif', file: gif('md', 'https://evil.example/x.gif') },
+    { id: 4, title: 'plain', type: 'gif', file: gif('md', 'http://static.klipy.com/x.gif') },
+    { id: 5, title: 'small', file: gif('sm', 'https://static.klipy.com/sm.gif') },
+    { id: 6, title: 'nogif', type: 'gif', file: { md: { mp4: { url: 'https://static.klipy.com/x.mp4' } } } },
+  ] } }
+  test('klipyResults: md first, no ads, https klipy hosts only, limit', () => {
+    expect(klipyResults(json)).toEqual([
+      { title: 'Hello ⏎ there', url: 'https://static.klipy.com/md.gif', width: 498, height: 300 },
+      { title: 'small', url: 'https://static.klipy.com/sm.gif', width: 498, height: 300 },
+    ])
+    expect(klipyResults(json, 1).length).toBe(1)
+    expect(klipyResults({})).toEqual([])
+    expect(klipyResults(null)).toEqual([])
+  })
+  test('klipySearchUrl encodes the query and clamps per_page', () => {
+    const u = new URL(klipySearchUrl('KEY', 'thumbs up & go', 3))
+    expect(u.pathname).toBe('/api/v1/KEY/gifs/search')
+    expect(u.searchParams.get('q')).toBe('thumbs up & go')
+    expect(u.searchParams.get('per_page')).toBe('8')
+    expect(u.searchParams.get('content_filter')).toBe('medium')
+  })
+  test('gifListText and klipyErrorText never carry the key', () => {
+    expect(gifListText('hi', [])).toBe('no GIFs for "hi"')
+    expect(gifListText('hi', klipyResults(json, 1))).toContain('\n   https://static.klipy.com/md.gif')
+    const e = new Error('fetch failed for https://api.klipy.com/api/v1/SECRETKEY/gifs/search?q=x and SECRETKEY')
+    const t = klipyErrorText(e, 'SECRETKEY')
+    expect(t).not.toContain('SECRETKEY')
+    expect(t).toBe('fetch failed for <url> and <key>')
   })
 })
