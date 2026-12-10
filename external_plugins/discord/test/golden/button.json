@@ -1,0 +1,56 @@
+{
+  "labelled button": {
+    "content": "(button yes clicked on your message 100000000000000023)",
+    "meta": {
+      "event": "button",
+      "chat_id": "100000000000000016",
+      "message_id": "100000000000000023",
+      "button_id": "yes",
+      "label": "Yes ⏎ please",
+      "target_snippet": "Deploy now?",
+      "user": "some ⏎ user",
+      "user_id": "100000000000000012",
+      "ts": "2027-01-15T08:00:00.000Z"
+    }
+  },
+  "button without a label": {
+    "content": "(button noLabel clicked on your message 100000000000000023)",
+    "meta": {
+      "event": "button",
+      "chat_id": "100000000000000016",
+      "message_id": "100000000000000023",
+      "button_id": "noLabel",
+      "target_snippet": "Deploy now?",
+      "user": "some ⏎ user",
+      "user_id": "100000000000000012",
+      "ts": "2027-01-15T08:00:00.000Z"
+    }
+  },
+  "button no longer on the message": {
+    "content": "(button gone clicked on your message 100000000000000023)",
+    "meta": {
+      "event": "button",
+      "chat_id": "100000000000000016",
+      "message_id": "100000000000000023",
+      "button_id": "gone",
+      "target_snippet": "Deploy now?",
+      "user": "some ⏎ user",
+      "user_id": "100000000000000012",
+      "ts": "2027-01-15T08:00:00.000Z"
+    }
+  },
+  "on a poll message (snippet from the poll)": {
+    "content": "(button no clicked on your message 100000000000000023)",
+    "meta": {
+      "event": "button",
+      "chat_id": "100000000000000016",
+      "message_id": "100000000000000023",
+      "button_id": "no",
+      "label": "No",
+      "target_snippet": "Deploy? Yes ×1 (open until 2100-01-01T00:00:00.000Z)",
+      "user": "some ⏎ user",
+      "user_id": "100000000000000012",
+      "ts": "2027-01-15T08:00:00.000Z"
+    }
+  }
+}

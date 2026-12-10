@@ -1,0 +1,31 @@
+{
+  "mb:approve": {
+    "kind": "mb",
+    "buttonId": "approve"
+  },
+  "mb:a.b_c-1": {
+    "kind": "mb",
+    "buttonId": "a.b_c-1"
+  },
+  "mb:bad id": null,
+  "mb:": null,
+  "perm:allow:abcde": {
+    "kind": "perm",
+    "behavior": "allow",
+    "requestId": "abcde"
+  },
+  "perm:deny:mnopq": {
+    "kind": "perm",
+    "behavior": "deny",
+    "requestId": "mnopq"
+  },
+  "perm:more:zzzzz": {
+    "kind": "perm",
+    "behavior": "more",
+    "requestId": "zzzzz"
+  },
+  "perm:allow:abcdl": null,
+  "perm:allow:abcdef": null,
+  "perm:maybe:abcde": null,
+  "other": null
+}

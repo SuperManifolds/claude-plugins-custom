@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -11,14 +11,17 @@ import {
   BUTTON_STYLES, buildButtons, buildPoll, buttonIdOf, checkNonce, checkStickers, componentEmoji,
   disableRows, emojiListText, emojiTag, fmtPoll, fmtStickers, gifListText, klipyErrorText,
   klipyResults, klipySearchUrl, stickerListText,
+  type ButtonClickInput, type GateAccess, type GateInput, type InboundInput, type MessageExtras,
+  INSTRUCTIONS, TOOLS, buildButtonEvent, buildInboundMeta, gateDecision, mentionDecision, routeButton,
+  safeAttName,
 } from './lib.ts'
 
-const ALEX = '385879184276193290'
+const ALEX = '100000000000000001'
 const BOT = '1111111111111111111'
 const OTHER = '2222222222222222222'
-const DM = '1483872619458593001'
-const CLAUDE_CH = '1483877635040739449'
-const PLEX = '1198067253049045224'
+const DM = '100000000000000002'
+const CLAUDE_CH = '100000000000000003'
+const PLEX = '100000000000000004'
 const STRICT = '3333333333333333333'
 const LOCKED = '4444444444444444444'
 const now = 1_800_000_000_000
@@ -458,4 +461,249 @@ describe('Klipy GIFs', () => {
     expect(t).not.toContain('SECRETKEY')
     expect(t).toBe('fetch failed for <url> and <key>')
   })
+})
+
+// ---------- goldens (test/golden/*.json) ----------
+// Outputs of the pieces that must not change when the Discord connection moves out of this
+// plugin: the inbound gate, the inbound/button notifications, history rows, the tool list and the
+// instructions. Compared as text, so key order counts. UPDATE_GOLDEN=1 bun test rewrites them.
+
+const GOLDEN_DIR = join(import.meta.dir, 'test', 'golden')
+
+function golden(name: string, actual: unknown): void {
+  const file = join(GOLDEN_DIR, name)
+  const text = typeof actual === 'string' ? actual : JSON.stringify(actual, null, 2) + '\n'
+  if (process.env.UPDATE_GOLDEN === '1') {
+    mkdirSync(GOLDEN_DIR, { recursive: true })
+    writeFileSync(file, text)
+    return
+  }
+  expect(text).toBe(readFileSync(file, 'utf8'))
+}
+
+// Fake snowflakes only: this repo is public.
+const G_USER = '100000000000000011' // allowlisted
+const G_STRANGER = '100000000000000012'
+const G_BOT = '100000000000000013'
+const G_DM = '100000000000000014'
+const G_MENTION_CH = '100000000000000015' // requireMention (default)
+const G_OPEN_CH = '100000000000000016' // requireMention: false
+const G_LOCKED_CH = '100000000000000017' // group allowFrom: [G_USER]
+const G_THREAD = '100000000000000018'
+const G_CATEGORY = '100000000000000019'
+const G_OTHER_CH = '100000000000000020' // not opted in
+const G_MSG = '100000000000000021'
+const G_REF = '100000000000000022'
+const G_SENT = '100000000000000023' // a message the bot sent
+const FAR = Date.UTC(2100, 0, 1) // a poll expiry that stays in the future
+
+function gAccess(over: Partial<GateAccess> = {}): GateAccess {
+  return {
+    dmPolicy: 'pairing',
+    allowFrom: [G_USER],
+    groups: {
+      [G_MENTION_CH]: { allowFrom: [] },
+      [G_OPEN_CH]: { requireMention: false, allowFrom: [] },
+      [G_LOCKED_CH]: { requireMention: false, allowFrom: [G_USER] },
+    },
+    pending: {},
+    ...over,
+  }
+}
+
+function gIn(over: Partial<GateInput> = {}): GateInput {
+  return {
+    mentionsBot: false, refId: null, botId: G_BOT, content: 'hello',
+    senderId: G_USER, isDM: true, channelId: G_DM, isThread: false, parentId: null, now,
+    ...over,
+  }
+}
+
+const sent = new Set([G_SENT])
+const guild = (over: Partial<GateInput> = {}) => gIn({ isDM: false, channelId: G_MENTION_CH, senderId: G_STRANGER, ...over })
+const pend = (senderId: string, replies: number) => ({ senderId, chatId: G_DM, createdAt: now - 60_000, expiresAt: now + 3_540_000, replies })
+
+describe('golden: gateDecision', () => {
+  const cases: Record<string, [GateInput, GateAccess]> = {
+    'dm allowed': [gIn(), gAccess()],
+    'dm denied (allowlist policy)': [gIn({ senderId: G_STRANGER }), gAccess({ dmPolicy: 'allowlist' })],
+    'dm denied (disabled)': [gIn(), gAccess({ dmPolicy: 'disabled' })],
+    'pairing code issued': [gIn({ senderId: G_STRANGER }), gAccess()],
+    'pairing code resent': [gIn({ senderId: G_STRANGER }), gAccess({ pending: { abc123: pend(G_STRANGER, 1) } })],
+    'pairing silent after the reminder': [gIn({ senderId: G_STRANGER }), gAccess({ pending: { abc123: pend(G_STRANGER, 2) } })],
+    'pairing capped at 3 pending': [gIn({ senderId: G_STRANGER }), gAccess({ pending: { a: pend('1', 1), b: pend('2', 1), c: pend('3', 1) } })],
+    'guild with mention': [guild({ mentionsBot: true }), gAccess()],
+    'guild without mention': [guild(), gAccess()],
+    'guild requireMention false': [guild({ channelId: G_OPEN_CH }), gAccess()],
+    'guild reply to a bot message (recently sent)': [guild({ refId: G_SENT }), gAccess()],
+    'guild reply to an unknown message (needs the reference)': [guild({ refId: G_REF }), gAccess()],
+    'guild reply, fetched reference is the bot': [guild({ refId: G_REF, refAuthorId: G_BOT }), gAccess()],
+    'guild reply, fetched reference is someone else': [guild({ refId: G_REF, refAuthorId: G_STRANGER }), gAccess()],
+    'guild reply, reference fetch failed': [guild({ refId: G_REF, refAuthorId: null }), gAccess()],
+    'guild mentionPatterns match': [guild({ content: 'hey Minerva, look' }), gAccess({ mentionPatterns: ['(', '\\bminerva\\b'] })],
+    'guild mentionPatterns no match': [guild({ content: 'hey there' }), gAccess({ mentionPatterns: ['\\bminerva\\b'] })],
+    'guild not opted in': [guild({ channelId: G_OTHER_CH, mentionsBot: true }), gAccess()],
+    'guild group allowFrom, other sender': [guild({ channelId: G_LOCKED_CH }), gAccess()],
+    'guild group allowFrom, listed sender': [guild({ channelId: G_LOCKED_CH, senderId: G_USER }), gAccess()],
+    'thread falls back to the parent channel': [guild({ channelId: G_THREAD, isThread: true, parentId: G_OPEN_CH }), gAccess()],
+    'thread under a channel not opted in': [guild({ channelId: G_THREAD, isThread: true, parentId: G_OTHER_CH }), gAccess()],
+    'thread with no parent id uses its own id': [guild({ channelId: G_OPEN_CH, isThread: true, parentId: null }), gAccess()],
+    'non-thread ignores parentId (category)': [guild({ channelId: G_OPEN_CH, parentId: G_CATEGORY }), gAccess()],
+  }
+
+  test('decisions match test/golden/gate.json', () => {
+    const out: Record<string, unknown> = {}
+    for (const [name, [input, access]] of Object.entries(cases)) out[name] = gateDecision(input, access, sent)
+    golden('gate.json', out)
+  })
+
+  test('reads access, never changes it', () => {
+    for (const [input, access] of Object.values(cases)) {
+      const before = JSON.stringify(access)
+      gateDecision(input, access, sent)
+      expect(JSON.stringify(access)).toBe(before)
+    }
+  })
+
+  test('mentionDecision: null only while the reference is unfetched', () => {
+    const m = { mentionsBot: false, refId: G_REF, botId: G_BOT, content: 'x' }
+    expect(mentionDecision(m, undefined, sent)).toBeNull()
+    expect(mentionDecision({ ...m, refAuthorId: G_BOT }, undefined, sent)).toBe(true)
+    expect(mentionDecision({ ...m, refAuthorId: null }, undefined, sent)).toBe(false)
+    expect(mentionDecision({ ...m, refAuthorId: null, botId: null }, undefined, sent)).toBe(false)
+    expect(mentionDecision({ ...m, refId: G_SENT }, undefined, sent)).toBe(true)
+    expect(mentionDecision({ ...m, mentionsBot: true }, undefined, sent)).toBe(true)
+  })
+})
+
+const noExtras: MessageExtras = { embeds: [], forwards: [], stickers: [], poll: null }
+
+function inbound(over: Partial<InboundInput> = {}): InboundInput {
+  return {
+    chatId: G_DM, messageId: G_MSG, content: 'hello there', username: 'someone', userId: G_USER,
+    createdTimestamp: now, attachments: [], ...noExtras,
+    ...over,
+  }
+}
+
+describe('golden: buildInboundMeta', () => {
+  test('notifications match test/golden/inbound.json', () => {
+    const cases: Record<string, InboundInput> = {
+      'plain text': inbound(),
+      'attachments (image, voice message, hostile name)': inbound({
+        content: '',
+        attachments: [
+          { id: '100000000000000031', name: 'photo.png', size: 204_800, contentType: 'image/png' },
+          { id: '100000000000000032', name: 'voice-message.ogg', size: 23_456, contentType: 'audio/ogg' },
+          { id: '100000000000000033', name: 'a[b];c\n.txt', size: 10, contentType: null },
+          { id: '100000000000000034', name: null, size: 0 },
+        ],
+      }),
+      'attachment with text': inbound({ content: 'see this', attachments: [{ id: '100000000000000032', name: 'voice-message.ogg', size: 23_456, contentType: 'audio/ogg' }] }),
+      'reply with context': inbound({
+        content: 'agreed',
+        replyTo: { id: G_REF, username: 'other', content: 'shall we ship it?', ...noExtras },
+      }),
+      'reply to a long message (cut at 500)': inbound({
+        content: 'ok',
+        replyTo: { id: G_REF, username: 'other', content: 'x'.repeat(600), ...noExtras },
+      }),
+      'reply to an embed-only message': inbound({
+        content: 'nice',
+        replyTo: { id: G_REF, username: 'other', content: '', ...noExtras, embeds: [{ title: 'A page', description: 'about things', url: 'https://example.com/a' }] },
+      }),
+      'reply to an empty message (no context)': inbound({
+        content: 'hm',
+        replyTo: { id: G_REF, username: 'other', content: '', ...noExtras },
+      }),
+      'embeds': inbound({
+        content: '',
+        embeds: [{ title: 'Title\nline', description: 'desc ⟦x⟧', url: 'https://example.com/<b>' }, { title: null, description: null, url: 'https://example.org' }],
+      }),
+      'forward': inbound({
+        content: '',
+        forwards: [{ content: 'forwarded words', embeds: [{ title: 'inner', description: null, url: null }], attachments: 2 }],
+      }),
+      'stickers': inbound({ content: '', stickers: ['wave', 'party\nparrot', ''] }),
+      'poll (open, multiple choice)': inbound({
+        content: '',
+        poll: { question: 'Lunch?', answers: [{ text: 'Pizza', votes: 3 }, { text: 'Sushi', votes: 0 }, { text: null, votes: null }], expiresAt: FAR, finalized: false, multiselect: true },
+      }),
+      'poll (closed) with text': inbound({
+        content: 'results are in',
+        poll: { question: 'Ship?', answers: [{ text: 'Yes', votes: 2 }, { text: 'No', votes: 1 }], expiresAt: null, finalized: true, multiselect: false },
+      }),
+      'everything at once': inbound({
+        content: '',
+        attachments: [{ id: '100000000000000032', name: 'voice-message.ogg', size: 23_456, contentType: 'audio/ogg' }],
+        embeds: [{ title: 'e', description: null, url: null }],
+        forwards: [{ content: 'f' }],
+        stickers: ['s'],
+        poll: { question: 'p', answers: [{ text: 'a', votes: 1 }], expiresAt: FAR },
+        replyTo: { id: G_REF, username: 'other', content: 'ctx', ...noExtras },
+      }),
+    }
+    const out: Record<string, unknown> = {}
+    for (const [name, input] of Object.entries(cases)) out[name] = buildInboundMeta(input)
+    golden('inbound.json', out)
+  })
+
+  test('safeAttName strips delimiters', () => {
+    expect(safeAttName({ name: 'a[b]c;d\r\ne', id: '1' })).toBe('a_b_c_d__e')
+    expect(safeAttName({ name: null, id: '100000000000000031' })).toBe('100000000000000031')
+  })
+})
+
+describe('golden: buttons', () => {
+  test('routeButton: mb: to event="button", perm: to the permission path', () => {
+    const ids = ['mb:approve', 'mb:a.b_c-1', 'mb:bad id', 'mb:', 'perm:allow:abcde', 'perm:deny:mnopq', 'perm:more:zzzzz', 'perm:allow:abcdl', 'perm:allow:abcdef', 'perm:maybe:abcde', 'other']
+    const out: Record<string, unknown> = {}
+    for (const id of ids) out[id] = routeButton(id)
+    golden('button-routes.json', out)
+  })
+
+  test('event="button" notifications match test/golden/button.json', () => {
+    const rows: ButtonClickInput['rows'] = [
+      { components: [{ customId: 'mb:yes', label: 'Yes\nplease' }, { customId: 'mb:no', label: 'No' }] },
+      { components: [{ customId: null, label: 'Docs' }, { customId: 'mb:noLabel', label: null }] },
+      {},
+    ]
+    const click = (customId: string, over: Partial<ButtonClickInput> = {}): ButtonClickInput => ({
+      customId, buttonId: customId.slice(3), chatId: G_OPEN_CH, messageId: G_SENT, messageContent: 'Deploy now?',
+      rows, ...noExtras, username: 'some\nuser', userId: G_STRANGER, now, ...over,
+    })
+    golden('button.json', {
+      'labelled button': buildButtonEvent(click('mb:yes')),
+      'button without a label': buildButtonEvent(click('mb:noLabel')),
+      'button no longer on the message': buildButtonEvent(click('mb:gone')),
+      'on a poll message (snippet from the poll)': buildButtonEvent(click('mb:no', {
+        messageContent: '',
+        poll: { question: 'Deploy?', answers: [{ text: 'Yes', votes: 1 }], expiresAt: FAR },
+      })),
+    })
+  })
+})
+
+describe('golden: fetch_messages history', () => {
+  test('rows with polls match test/golden/history.json', () => {
+    const rows: HistoryMsg[] = [
+      { ts: '2027-01-15T08:00:00.000Z', who: 'someone', isMe: false, id: '100000000000000041', text: 'what do we eat?', attachments: 0, reactions: [] },
+      {
+        ts: '2027-01-15T08:01:00.000Z', who: 'bot', isMe: true, id: '100000000000000042', text: '', replyTo: '100000000000000041', attachments: 0,
+        reactions: [{ emoji: { name: '👍' }, count: 2 }],
+        poll: { question: 'Lunch?', answers: [{ text: 'Pizza', votes: 3 }, { text: 'Sushi', votes: 1 }], expiresAt: FAR, multiselect: true },
+      },
+      {
+        ts: '2027-01-15T08:02:00.000Z', who: 'other', isMe: false, id: '100000000000000043', text: 'old one', attachments: 1, reactions: [],
+        poll: { question: 'Ship?', answers: [{ text: 'Yes', votes: 2 }, { text: 'No', votes: 0 }], expiresAt: now - 1, finalized: true },
+        stickers: ['wave'],
+      },
+    ]
+    golden('history.json', historyText(rows, 3).split('\n'))
+  })
+})
+
+describe('golden: tools and instructions', () => {
+  test('ListTools result matches test/golden/tools.json', () => golden('tools.json', TOOLS))
+  test('instructions match test/golden/instructions.txt', () => golden('instructions.txt', INSTRUCTIONS))
 })

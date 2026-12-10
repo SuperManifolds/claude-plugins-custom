@@ -1,0 +1,159 @@
+{
+  "plain text": {
+    "content": "hello there",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z"
+    }
+  },
+  "attachments (image, voice message, hostile name)": {
+    "content": "(attachment)",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "attachment_count": "4",
+      "attachments": "photo.png (image/png, 200KB); voice-message.ogg (audio/ogg, 23KB); a_b__c_.txt (unknown, 0KB); 100000000000000034 (unknown, 0KB)"
+    }
+  },
+  "attachment with text": {
+    "content": "see this",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "attachment_count": "1",
+      "attachments": "voice-message.ogg (audio/ogg, 23KB)"
+    }
+  },
+  "reply with context": {
+    "content": "agreed",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "reply_to_message_id": "100000000000000022",
+      "reply_to_user": "other",
+      "reply_to_content": "shall we ship it?"
+    }
+  },
+  "reply to a long message (cut at 500)": {
+    "content": "ok",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "reply_to_message_id": "100000000000000022",
+      "reply_to_user": "other",
+      "reply_to_content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    }
+  },
+  "reply to an embed-only message": {
+    "content": "nice",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "reply_to_message_id": "100000000000000022",
+      "reply_to_user": "other",
+      "reply_to_content": "A page — about things <https://example.com/a>"
+    }
+  },
+  "reply to an empty message (no context)": {
+    "content": "hm",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z"
+    }
+  },
+  "embeds": {
+    "content": "(embed)",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "embeds": "Title ⏎ line — desc x <https://example.com/b> | <https://example.org>"
+    }
+  },
+  "forward": {
+    "content": "(forwarded message)",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "forwarded": "forwarded words inner +2att"
+    }
+  },
+  "stickers": {
+    "content": "(sticker)",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "stickers": "wave, party ⏎ parrot"
+    }
+  },
+  "poll (open, multiple choice)": {
+    "content": "(poll)",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "poll": "Lunch? Pizza ×3 | Sushi ×0 | ? ×0 (open until 2100-01-01T00:00:00.000Z, multiple choice)"
+    }
+  },
+  "poll (closed) with text": {
+    "content": "results are in",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "poll": "Ship? Yes ×2 | No ×1 (closed)"
+    }
+  },
+  "everything at once": {
+    "content": "(attachment)",
+    "meta": {
+      "chat_id": "100000000000000014",
+      "message_id": "100000000000000021",
+      "user": "someone",
+      "user_id": "100000000000000011",
+      "ts": "2027-01-15T08:00:00.000Z",
+      "attachment_count": "1",
+      "attachments": "voice-message.ogg (audio/ogg, 23KB)",
+      "embeds": "e",
+      "forwarded": "f",
+      "stickers": "s",
+      "poll": "p a ×1 (open until 2100-01-01T00:00:00.000Z)",
+      "reply_to_message_id": "100000000000000022",
+      "reply_to_user": "other",
+      "reply_to_content": "ctx"
+    }
+  }
+}

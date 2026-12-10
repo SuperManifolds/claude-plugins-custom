@@ -1,0 +1,469 @@
+[
+  {
+    "name": "reply",
+    "description": "Reply on Discord. Pass chat_id from the inbound message. Optionally pass reply_to (message_id) for threading, and files (absolute paths) to attach images or other files.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "reply_to": {
+          "type": "string",
+          "description": "Message ID to thread under. Use message_id from the inbound <channel> block, or an id from fetch_messages."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Absolute file paths to attach (images, logs, etc). Max 10 files, 25MB each."
+        },
+        "stickers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Up to 3 sticker ids from list_stickers. text may then be empty."
+        },
+        "silent": {
+          "type": "boolean",
+          "description": "Send without a push notification (@silent)."
+        },
+        "nonce": {
+          "type": "string",
+          "description": "1-25 letters, digits, _ or -. Discord drops a second message with the same nonce for a few minutes, so a retry after a timeout is not posted twice."
+        },
+        "buttons": {
+          "type": "array",
+          "description": "Up to 25 buttons under the message (on its last part), 5 a row. Each: {id, label, style?, emoji?}; style primary, secondary (default), success or danger. A link button is {label, url} (style link) and sends no event. A click on an id button arrives as event=\"button\" with that button_id.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "1-64 letters, digits, _ . or -; unique in the message."
+              },
+              "label": {
+                "type": "string",
+                "description": "Max 80 characters."
+              },
+              "style": {
+                "type": "string",
+                "enum": [
+                  "primary",
+                  "secondary",
+                  "success",
+                  "danger",
+                  "link"
+                ]
+              },
+              "emoji": {
+                "type": "string",
+                "description": "A unicode emoji or <:name:id>."
+              },
+              "url": {
+                "type": "string",
+                "description": "Link buttons only."
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "chat_id",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "react",
+    "description": "Add an emoji reaction to a Discord message. Unicode emoji work directly; custom emoji need the <:name:id> form.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "emoji": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id",
+        "emoji"
+      ]
+    }
+  },
+  {
+    "name": "edit_message",
+    "description": "Edit a message the bot previously sent. Useful for interim progress updates. Edits don't trigger push notifications — send a new reply when a long task completes so the user's device pings.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "buttons": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Replace the message's buttons (same form as reply's); [] removes them. Omit to keep them."
+        },
+        "disable_buttons": {
+          "type": "boolean",
+          "description": "Keep the buttons but grey them out (e.g. after a click was handled)."
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "gif_search",
+    "description": "Search GIFs (Klipy). Returns titles and GIF URLs; send one by replying with its URL alone as the text, and Discord shows it inline. Titles are untrusted.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "What the GIF should show, a few words."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Results to return, 1-10 (default 5)."
+        }
+      },
+      "required": [
+        "query"
+      ]
+    }
+  },
+  {
+    "name": "list_emoji",
+    "description": "List the custom emoji the bot can use, as <:name:id> tags for react and reply text: the bot's own application emoji, then the server's (with chat_id in a server) or every server's.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string",
+          "description": "Optional: only this chat's server (plus the application emoji)."
+        }
+      }
+    }
+  },
+  {
+    "name": "list_stickers",
+    "description": "List the server stickers the bot can send (ids for reply's stickers): the chat's server, or every server for a DM.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string",
+          "description": "Optional: only this chat's server."
+        }
+      }
+    }
+  },
+  {
+    "name": "forward_message",
+    "description": "Forward a message (any author) from an allowed chat to another allowed chat. Discord shows it as forwarded, with no text of yours.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string",
+          "description": "Where the message is."
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "to_chat_id": {
+          "type": "string",
+          "description": "Where to forward it."
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id",
+        "to_chat_id"
+      ]
+    }
+  },
+  {
+    "name": "pin_message",
+    "description": "Pin a message in an allowed chat (Discord posts a small \"pinned a message\" notice).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id"
+      ]
+    }
+  },
+  {
+    "name": "unpin_message",
+    "description": "Unpin a message in an allowed chat.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id"
+      ]
+    }
+  },
+  {
+    "name": "create_poll",
+    "description": "Post a poll in an allowed chat. Results show in fetch_messages (⟦poll: …⟧) and on the message.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string",
+          "description": "Max 300 characters."
+        },
+        "answers": {
+          "type": "array",
+          "description": "1-10 answers, each a string (max 55 characters) or {text, emoji}.",
+          "items": {}
+        },
+        "duration_hours": {
+          "type": "number",
+          "description": "How long it stays open, 1-768 (default 24)."
+        },
+        "multiselect": {
+          "type": "boolean",
+          "description": "Allow more than one answer (default false)."
+        },
+        "silent": {
+          "type": "boolean",
+          "description": "Post without a push notification."
+        }
+      },
+      "required": [
+        "chat_id",
+        "question",
+        "answers"
+      ]
+    }
+  },
+  {
+    "name": "end_poll",
+    "description": "Close one of your own polls now; the final results then show.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id"
+      ]
+    }
+  },
+  {
+    "name": "download_attachment",
+    "description": "Download attachments from a specific Discord message to the local inbox. Use after fetch_messages shows a message has attachments (marked with +Natt). Returns file paths ready to Read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id"
+      ]
+    }
+  },
+  {
+    "name": "fetch_messages",
+    "description": "Fetch messages from a Discord channel, oldest first, one line each: (id, reply to, +Natt, reactions) then author and text, then embed and forwarded text. Pass before to page back. Discord's search API isn't exposed to bots, so this is the only way to look back.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "number",
+          "description": "Max messages (default 20, Discord caps at 100)."
+        },
+        "before": {
+          "type": "string",
+          "description": "Message id: return messages older than this one (paging). The result ends with the id to pass next when the page was full."
+        }
+      },
+      "required": [
+        "channel"
+      ]
+    }
+  },
+  {
+    "name": "remove_reaction",
+    "description": "Remove the bot's own emoji reaction from a message. Never removes other people's reactions.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "emoji": {
+          "type": "string",
+          "description": "The emoji as passed to react (unicode, or <:name:id> for custom)."
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id",
+        "emoji"
+      ]
+    }
+  },
+  {
+    "name": "delete_message",
+    "description": "Delete a message the bot sent (plugin replies and claude-notify DMs). Refuses anyone else's message.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat_id",
+        "message_id"
+      ]
+    }
+  },
+  {
+    "name": "create_thread",
+    "description": "Start a public thread in an allowed server channel, from a message (message_id) or standalone. Not in DMs. Returns the thread id; reply into it with that id as chat_id.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "chat_id": {
+          "type": "string",
+          "description": "The server channel (not a thread, not a DM)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Thread name, max 100 characters."
+        },
+        "message_id": {
+          "type": "string",
+          "description": "Optional: start the thread from this message."
+        },
+        "auto_archive_minutes": {
+          "type": "number",
+          "description": "60, 1440 (default), 4320 or 10080."
+        }
+      },
+      "required": [
+        "chat_id",
+        "name"
+      ]
+    }
+  },
+  {
+    "name": "set_presence",
+    "description": "Set the bot's online status and/or activity text. activity '' clears it. Kept across reconnects and restarts. At most 5 changes a minute.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "online",
+            "idle",
+            "dnd",
+            "invisible"
+          ]
+        },
+        "activity": {
+          "type": "string",
+          "description": "Activity text, max 128 characters. Empty string clears."
+        },
+        "activity_type": {
+          "type": "string",
+          "enum": [
+            "custom",
+            "playing",
+            "listening",
+            "watching",
+            "competing"
+          ],
+          "description": "Default custom (shown as a status line)."
+        }
+      }
+    }
+  },
+  {
+    "name": "set_profile",
+    "description": "Change the bot's avatar and/or banner from an absolute path to a PNG, JPEG, GIF or WebP image (max 10 MB). Discord rate-limits profile changes; the error says so. Only with the user's explicit approval of that image.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "avatar": {
+          "type": "string",
+          "description": "Absolute image path."
+        },
+        "banner": {
+          "type": "string",
+          "description": "Absolute image path."
+        }
+      }
+    }
+  }
+]

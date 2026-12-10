@@ -1,0 +1,114 @@
+{
+  "dm allowed": {
+    "deliver": true,
+    "reason": "dm sender allowlisted"
+  },
+  "dm denied (allowlist policy)": {
+    "deliver": false,
+    "reason": "dm sender not allowlisted"
+  },
+  "dm denied (disabled)": {
+    "deliver": false,
+    "reason": "disabled"
+  },
+  "pairing code issued": {
+    "deliver": false,
+    "reason": "pairing code issued",
+    "pairing": {
+      "isResend": false,
+      "entry": {
+        "senderId": "100000000000000012",
+        "chatId": "100000000000000014",
+        "createdAt": 1800000000000,
+        "expiresAt": 1800003600000,
+        "replies": 1
+      }
+    }
+  },
+  "pairing code resent": {
+    "deliver": false,
+    "reason": "pairing pending, code resent",
+    "pairing": {
+      "isResend": true,
+      "code": "abc123",
+      "replies": 2
+    }
+  },
+  "pairing silent after the reminder": {
+    "deliver": false,
+    "reason": "pairing reminder already sent"
+  },
+  "pairing capped at 3 pending": {
+    "deliver": false,
+    "reason": "too many pending pairings"
+  },
+  "guild with mention": {
+    "deliver": true,
+    "reason": "mentioned in opted-in channel"
+  },
+  "guild without mention": {
+    "deliver": false,
+    "reason": "not mentioned"
+  },
+  "guild requireMention false": {
+    "deliver": true,
+    "reason": "opted-in channel"
+  },
+  "guild reply to a bot message (recently sent)": {
+    "deliver": true,
+    "reason": "mentioned in opted-in channel"
+  },
+  "guild reply to an unknown message (needs the reference)": {
+    "deliver": false,
+    "reason": "needs the referenced message",
+    "needReference": true
+  },
+  "guild reply, fetched reference is the bot": {
+    "deliver": true,
+    "reason": "mentioned in opted-in channel"
+  },
+  "guild reply, fetched reference is someone else": {
+    "deliver": false,
+    "reason": "not mentioned"
+  },
+  "guild reply, reference fetch failed": {
+    "deliver": false,
+    "reason": "not mentioned"
+  },
+  "guild mentionPatterns match": {
+    "deliver": true,
+    "reason": "mentioned in opted-in channel"
+  },
+  "guild mentionPatterns no match": {
+    "deliver": false,
+    "reason": "not mentioned"
+  },
+  "guild not opted in": {
+    "deliver": false,
+    "reason": "channel not opted in"
+  },
+  "guild group allowFrom, other sender": {
+    "deliver": false,
+    "reason": "not in group allowFrom"
+  },
+  "guild group allowFrom, listed sender": {
+    "deliver": true,
+    "reason": "opted-in channel"
+  },
+  "thread falls back to the parent channel": {
+    "deliver": true,
+    "reason": "opted-in channel"
+  },
+  "thread under a channel not opted in": {
+    "deliver": false,
+    "reason": "channel not opted in"
+  },
+  "thread with no parent id uses its own id": {
+    "deliver": true,
+    "reason": "opted-in channel"
+  },
+  "non-thread ignores parentId (category)": {
+    "deliver": true,
+    "reason": "opted-in channel"
+  }
+}
