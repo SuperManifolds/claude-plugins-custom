@@ -1,49 +1,59 @@
 import { describe, expect, test } from 'bun:test'
-import { ACK_MAX_AGE_MS, SHARD_READY, argsRunDiscordChannel, channelMode, gatewayLive } from './gateway.ts'
+import { DEGRADED_MARKETPLACE, ancestorChain, discordChannelMarketplaces, resolveRole, type Ancestor } from './gateway.ts'
 
-// discord.js Status values used below (src/util/Status.js): Ready 0, Connecting 1,
-// Reconnecting 2, Idle 3, Nearly 4, Disconnected 5, WaitingForGuilds 6, Identifying 7, Resuming 8.
-const CONNECTING = 1, DISCONNECTED = 5, RESUMING = 8
-const now = 1_800_000_000_000
-const fresh = now - 30_000
+const agent = '/home/u/.claude/pinned/claude-2.1.326 --dangerously-skip-permissions --remote-control agent --channels plugin:discord@supermanifolds-plugins plugin:events@supermanifolds-plugins'
+const degraded = `/home/u/.local/bin/claude --dangerously-skip-permissions --channels plugin:discord@${DEGRADED_MARKETPLACE}`
+const chain = (...args: string[]): Ancestor[] => args.map((a, i) => ({ pid: 1000 + i, args: a }))
 
-describe('gatewayLive', () => {
-  test('every shard Ready with a recent heartbeat ack -> live', () => {
-    expect(gatewayLive([{ status: SHARD_READY, lastPingTimestamp: fresh }], now)).toBe(true)
+describe('discordChannelMarketplaces', () => {
+  test('discord among the --channels values -> its marketplace', () => {
+    expect(discordChannelMarketplaces(agent)).toEqual(['supermanifolds-plugins'])
+    expect(discordChannelMarketplaces('claude --channels=plugin:events@m,plugin:discord@m')).toEqual(['m'])
+    expect(discordChannelMarketplaces(degraded)).toEqual([DEGRADED_MARKETPLACE])
   })
-  test('a shard closed and reconnecting (manager status stays Ready in 14.28.1) -> not live', () => {
-    expect(gatewayLive([{ status: CONNECTING, lastPingTimestamp: fresh }], now)).toBe(false)
-    expect(gatewayLive([{ status: RESUMING, lastPingTimestamp: fresh }], now)).toBe(false)
-  })
-  test('a shard closed for good (e.g. 4004) -> not live', () => {
-    expect(gatewayLive([{ status: DISCONNECTED, lastPingTimestamp: fresh }], now)).toBe(false)
-  })
-  test('one of two shards down -> not live', () => {
-    expect(gatewayLive([
-      { status: SHARD_READY, lastPingTimestamp: fresh },
-      { status: CONNECTING, lastPingTimestamp: fresh },
-    ], now)).toBe(false)
-  })
-  test('Ready but no heartbeat ack for longer than the limit, or never -> not live', () => {
-    expect(gatewayLive([{ status: SHARD_READY, lastPingTimestamp: now - ACK_MAX_AGE_MS - 1 }], now)).toBe(false)
-    expect(gatewayLive([{ status: SHARD_READY, lastPingTimestamp: -1 }], now)).toBe(false)
-  })
-  test('no shards -> not live', () => {
-    expect(gatewayLive([], now)).toBe(false)
+  test('no --channels, or discord not a channel -> none', () => {
+    expect(discordChannelMarketplaces('claude')).toEqual([])
+    expect(discordChannelMarketplaces('claude --channels plugin:events@supermanifolds-plugins --resume plugin:discord@x')).toEqual([])
+    expect(discordChannelMarketplaces('claude -p "mention plugin:discord@supermanifolds-plugins"')).toEqual([])
   })
 })
 
-describe('channel mode', () => {
-  const agent = '/Users/alex/.claude/pinned/claude-2.1.326 --dangerously-skip-permissions --remote-control agent --channels plugin:discord@supermanifolds-plugins plugin:events@supermanifolds-plugins'
-  test("the agent's claude (discord among the --channels values) -> stamps", () => {
-    expect(argsRunDiscordChannel(agent)).toBe(true)
-    expect(channelMode(['bun run --cwd /x --shell=bun --silent start', agent, 'tmux -L briefing new-session'])).toBe(true)
-    expect(argsRunDiscordChannel('claude --channels=plugin:events@m,plugin:discord@m')).toBe(true)
+describe('resolveRole', () => {
+  const plugin = ['bun server.ts', 'bun run --cwd /x --shell=bun --silent start']
+  test("the agent's claude (discord among its --channels) -> agent", () => {
+    expect(resolveRole({}, chain(...plugin, agent, 'tmux -L briefing new-session'))).toBe('agent')
   })
-  test('another claude in ~/agent (no --channels, or discord not a channel) -> no stamp', () => {
-    expect(channelMode(['bun run --cwd /x start', 'claude', '-fish'])).toBe(false)
-    expect(argsRunDiscordChannel('claude --channels plugin:events@supermanifolds-plugins --resume plugin:discord@x')).toBe(false)
-    expect(argsRunDiscordChannel('claude -p "mention plugin:discord@supermanifolds-plugins"')).toBe(false)
-    expect(channelMode([])).toBe(false)
+  test('the degraded bridge (the pinned marketplace) -> degraded, never agent', () => {
+    expect(resolveRole({}, chain(...plugin, degraded))).toBe('degraded')
+  })
+  test('another claude that loads the plugin (no --channels discord) -> tools', () => {
+    expect(resolveRole({}, chain(...plugin, 'claude', '-fish'))).toBe('tools')
+    expect(resolveRole({}, chain(...plugin, 'claude -p "mention plugin:discord@x"'))).toBe('tools')
+    expect(resolveRole({}, [])).toBe('tools')
+  })
+  test('DISCORD_CLIENT_ROLE from the launcher wins over the ancestors', () => {
+    expect(resolveRole({ DISCORD_CLIENT_ROLE: 'agent' }, [])).toBe('agent')
+    expect(resolveRole({ DISCORD_CLIENT_ROLE: 'degraded' }, chain(...plugin, agent))).toBe('degraded')
+    expect(resolveRole({ DISCORD_CLIENT_ROLE: 'tools' }, chain(...plugin, agent))).toBe('tools')
+  })
+  test('an unknown DISCORD_CLIENT_ROLE is ignored (ancestors decide)', () => {
+    expect(resolveRole({ DISCORD_CLIENT_ROLE: 'boss' }, chain('claude'))).toBe('tools')
+    expect(resolveRole({ DISCORD_CLIENT_ROLE: 'boss' }, chain(agent))).toBe('agent')
+  })
+  test('DISCORD_CLIENT_ROLE_PID: the role counts only under that pid (a nested claude -p inherits the env, not the role)', () => {
+    const c = chain(...plugin, agent)
+    expect(resolveRole({ DISCORD_CLIENT_ROLE: 'agent', DISCORD_CLIENT_ROLE_PID: '1002' }, c)).toBe('agent')
+    const nested = chain(...plugin, 'claude -p "do a thing"', 'bash -c x', 'node worker')
+    expect(resolveRole({ DISCORD_CLIENT_ROLE: 'agent', DISCORD_CLIENT_ROLE_PID: '4242' }, nested)).toBe('tools')
+    expect(resolveRole({ DISCORD_CLIENT_ROLE: 'degraded', DISCORD_CLIENT_ROLE_PID: '4242' }, nested)).toBe('tools')
+  })
+})
+
+describe('ancestorChain', () => {
+  test('starts at the given pid and reads real pids and argv', () => {
+    const c = ancestorChain(process.pid, 2)
+    expect(c.length).toBeGreaterThan(0)
+    expect(c[0].pid).toBe(process.pid)
+    expect(c[0].args).toContain('bun')
   })
 })

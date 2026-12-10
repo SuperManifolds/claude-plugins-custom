@@ -4,6 +4,8 @@ Connect a Discord bot to your Claude Code with an MCP server.
 
 When the bot receives a message, a reaction to one of its messages or an edit, the MCP server forwards it to Claude and provides tools to reply, react, edit and delete its messages, start threads, read history, and set its presence and profile.
 
+> **This fork's plugin is a thin client.** It no longer logs in to Discord. A separate, always-on gateway service holds the bot's only gateway connection, reads the token and `access.json`, and runs every Discord call; this MCP server talks to it over a Unix socket (`~/.claude/state/discord-gateway/gw.sock`, override `DISCORD_GATEWAY_SOCKET`). Only `gif_search` runs here. The role it claims from the service (`agent`, `degraded` or `tools`) comes from `DISCORD_CLIENT_ROLE` or a `claude --channels plugin:discord@...` ancestor; see `gateway.ts`. Without the service, tools fail with `Discord service unavailable` after 10 s. The setup below still describes the token and `access.json`, which the service reads.
+
 ## Prerequisites
 
 - [Bun](https://bun.sh) — the MCP server runs on Bun. Install with `curl -fsSL https://bun.sh/install | bash`.
