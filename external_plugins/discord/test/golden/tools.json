@@ -514,5 +514,34 @@
         }
       }
     }
+  },
+  {
+    "name": "say_in_call",
+    "description": "Speak in a live voice call (the call_id of an event=\"voice\" or \"voice_transcript\"). The text is spoken aloud and may be rephrased: plain spoken sentences, no markdown, links, ids or lists. With the request_id of an event=\"voice\" request, final: false is a progress note and the request keeps waiting; final: true (the default) is the answer. Without request_id it is a remark of your own, said at the next pause in the conversation. Returns \"call ended\" when the call is over: send it with reply instead.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "call_id": {
+          "type": "string",
+          "description": "call_id from the voice event."
+        },
+        "request_id": {
+          "type": "string",
+          "description": "request_id of the event=\"voice\" request this answers. Omit for a remark of your own."
+        },
+        "text": {
+          "type": "string",
+          "description": "What to say, a sentence or two."
+        },
+        "final": {
+          "type": "boolean",
+          "description": "false: a progress note, the request stays open. Default true."
+        }
+      },
+      "required": [
+        "call_id",
+        "text"
+      ]
+    }
   }
 ]

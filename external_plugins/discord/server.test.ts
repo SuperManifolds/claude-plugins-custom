@@ -15,7 +15,7 @@ const SERVICE_METHODS = [
   'reply', 'react', 'remove_reaction', 'edit_message', 'delete_message', 'fetch_messages',
   'download_attachment', 'create_thread', 'forward_message', 'pin_message', 'unpin_message',
   'create_poll', 'end_poll', 'list_emoji', 'list_stickers', 'set_presence', 'set_profile',
-  'list_channels', 'list_members',
+  'list_channels', 'list_members', 'say_in_call',
 ]
 
 const cleanups: (() => Promise<void> | void)[] = []
@@ -142,6 +142,41 @@ describe('tools', () => {
       { t: 'call', id: 2, method: 'list_members', args: { guild_id: '100000000000000777', query: 'an', limit: 5 } },
     ])
   })
+  test('say_in_call: schema, and a round trip for a progress note (final false) and an answer (final true)', async () => {
+    const r = await rig()
+    const { tools } = await r.client.listTools()
+    const sic = tools.find(t => t.name === 'say_in_call')!
+    expect(Object.keys(sic.inputSchema.properties ?? {}).sort()).toEqual(['call_id', 'final', 'request_id', 'text'])
+    expect(sic.inputSchema.required).toEqual(['call_id', 'text'])
+    expect(sic.description).toMatch(/spoken aloud/)
+    expect(sic.description).toMatch(/"call ended"/)
+    r.svc.onCall = (m, a) => (a.final === false
+      ? { text: 'said as progress; the ask is still open. Finish with final (or no final flag).' }
+      : { text: `said via ${m}: the answer is on its way to the call.` })
+    const interim = await r.client.callTool({ name: 'say_in_call', arguments: { call_id: 'c1', request_id: 'ask-x-1', text: 'On it.', final: false } })
+    expect(interim.isError).toBeUndefined()
+    expect(text(interim)).toMatch(/^said as progress/)
+    const fin = await r.client.callTool({ name: 'say_in_call', arguments: { call_id: 'c1', request_id: 'ask-x-1', text: 'Backups ran at three.', final: true } })
+    expect(text(fin)).toBe('said via say_in_call: the answer is on its way to the call.')
+    expect(r.svc.of('call')).toEqual([
+      { t: 'call', id: 1, method: 'say_in_call', args: { call_id: 'c1', request_id: 'ask-x-1', text: 'On it.', final: false } },
+      { t: 'call', id: 2, method: 'say_in_call', args: { call_id: 'c1', request_id: 'ask-x-1', text: 'Backups ran at three.', final: true } },
+    ])
+  })
+  test('say_in_call after the call: the service\'s "call ended" text comes back as is (not an error)', async () => {
+    const r = await rig()
+    r.svc.onCall = () => ({ text: 'call ended: call c1 is over, so nothing was said. Send it with reply (chat_id 1) instead.' })
+    const res = await r.client.callTool({ name: 'say_in_call', arguments: { call_id: 'c1', text: 'Done.' } })
+    expect(res.isError).toBeUndefined()
+    expect(text(res)).toMatch(/^call ended: /)
+  })
+  test('say_in_call against an older service without the method: a plain tool error', async () => {
+    const r = await rig()
+    r.svc.onCall = m => ({ error: `${m} is not available to the agent client` })
+    const res = await r.client.callTool({ name: 'say_in_call', arguments: { call_id: 'c1', text: 'Hi.' } })
+    expect(res.isError).toBe(true)
+    expect(text(res)).toBe('say_in_call failed: say_in_call is not available to the agent client')
+  })
   test('an unknown tool is refused locally', async () => {
     const r = await rig()
     const res = await r.client.callTool({ name: 'nope', arguments: {} })
@@ -171,7 +206,7 @@ describe('events', () => {
   test('channel kinds become notifications/claude/channel with the params unchanged, then ack', async () => {
     const r = await rig()
     await waitFor(() => r.svc.of('ready').length === 1, 3000, 'ready')
-    const kinds = ['message', 'reaction', 'edit', 'button', 'voice']
+    const kinds = ['message', 'reaction', 'edit', 'button', 'voice', 'voice_call_ended']
     expect([...CHANNEL_KINDS].sort()).toEqual([...kinds].sort())
     kinds.forEach((kind, i) => r.svc.send(0, { t: 'event', id: `e${i}`, kind, params: { content: `c${i}`, meta: { event: kind, chat_id: '1' } } }))
     await waitFor(() => r.svc.of('ack').length === kinds.length, 3000, 'acks')

@@ -10,9 +10,10 @@
  *
  * - tools: `call` to the service, whose answer (or error) becomes the tool result; gif_search
  *   alone runs here (Klipy, not Discord);
- * - events: the service sends inbound messages, reactions, edits, button clicks and permission
- *   replies; each goes to mcp.notification and is acked after. Events flow only after the MCP
- *   session is initialized plus a settle delay (earlier notifications are lost);
+ * - events: the service sends inbound messages, reactions, edits, button clicks, voice-call events
+ *   (requests, transcript batches, a finished call) and permission replies; each goes to
+ *   mcp.notification and is acked after. Events flow only after the MCP session is initialized
+ *   plus a settle delay (earlier notifications are lost);
  * - Claude Code's permission_request is forwarded to the service, which DMs the allowlist.
  *
  * It never logs in to Discord and never reads the bot token or access.json. The role it claims
@@ -43,8 +44,12 @@ export const SETTLE_MS = Number(process.env.DISCORD_SETTLE_MS ?? 4000)
 /** Every tool but gif_search runs in the service, under the same name. */
 export const FORWARDED_TOOLS: ReadonlySet<string> = new Set(TOOLS.map(t => t.name).filter(n => n !== 'gif_search'))
 
-/** Event kinds that become notifications/claude/channel (params are already the channel params). */
-export const CHANNEL_KINDS: ReadonlySet<string> = new Set(['message', 'reaction', 'edit', 'button', 'voice'])
+/**
+ * Event kinds that become notifications/claude/channel (params are already the channel params).
+ * `voice` carries event="voice" (a request in a call) and event="voice_transcript";
+ * `voice_call_ended` a finished call. The service sends voice kinds only to the agent role.
+ */
+export const CHANNEL_KINDS: ReadonlySet<string> = new Set(['message', 'reaction', 'edit', 'button', 'voice', 'voice_call_ended'])
 
 function log(line: string): void {
   process.stderr.write(`discord channel: ${line}\n`)
