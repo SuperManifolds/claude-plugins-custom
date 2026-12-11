@@ -8,7 +8,8 @@
 //   expired/                 tasks past their deadline (claim refuses them)
 //   rejected/                files refused on scan: not ours, too big, bad JSON, bad schema
 //   artifacts/               where workers write <task_id>.md
-//   events.jsonl             one line per claim/finish/reject (ts, task_id, kind, status)
+//   events.jsonl             one line per claim/finish/reject (ts, task_id, kind, status,
+//                            reason on failed/blocked/rejected)
 //   channel-inbound.ts       epoch seconds of the latest delivery
 //
 // A task body carries exactly these keys and nothing else, so no untrusted text can reach
@@ -29,6 +30,12 @@ export const MAX_BYTES = 64 * 1024
 export const EVENTS_MAX_BYTES = 5 * 1024 * 1024
 export const STATUSES = ['ok', 'failed', 'blocked'] as const
 export type Status = (typeof STATUSES)[number]
+// Why a task ended failed or blocked. An enum, never free text: it is printed into the session's
+// context and into alerts. agent-trigger keeps the same list (its REASONS line).
+export const REASONS = ['deadline', 'tool-error', 'auth', 'permission', 'quota', 'needs-alex', 'selfedit-refused', 'test-fail', 'input-missing', 'superseded', 'worker-lost', 'other'] as const
+export type Reason = (typeof REASONS)[number]
+// finish() without a reason on failed/blocked records this one (0.2.x; a later version requires it).
+export const DEFAULT_REASON: Reason = 'other'
 
 const ID_RE = /^[A-Za-z0-9._-]{1,80}$/
 const KIND_RE = /^[a-z0-9-]{1,40}$/
@@ -252,9 +259,19 @@ export class Queue {
     return { ok: true, task: r }
   }
 
-  finish(id: string, status: string, artifactPath?: string): { ok: true } | { ok: false; error: string } {
+  // finish(id, status, artifactPath?, reason?): reason is one of REASONS, only for failed or
+  // blocked (refused on ok); failed/blocked without one records DEFAULT_REASON.
+  finish(id: string, status: string, artifactPath?: string, reason?: string): { ok: true } | { ok: false; error: string } {
     if (!ID_RE.test(id) || id.startsWith('.')) return { ok: false, error: 'invalid task_id' }
     if (!(STATUSES as readonly string[]).includes(status)) return { ok: false, error: 'status must be ok, failed or blocked' }
+    let why: Reason | null = null
+    if (reason !== undefined && reason !== '') {
+      if (status === 'ok') return { ok: false, error: 'reason is only for failed or blocked (omit it with ok)' }
+      if (!(REASONS as readonly string[]).includes(reason)) return { ok: false, error: `reason must be one of: ${REASONS.join(', ')}` }
+      why = reason as Reason
+    } else if (status !== 'ok') {
+      why = DEFAULT_REASON
+    }
     const name = `${id}.json`
     const cp = join(this.claimed, name)
     let rec: Record<string, unknown>
@@ -277,13 +294,13 @@ export class Queue {
       artifact = safeReal(artifactPath)
     }
     const done = {
-      task_id: t.task_id, kind: t.kind, deadline: t.deadline, status, reason: null, artifact_path: artifact,
+      task_id: t.task_id, kind: t.kind, deadline: t.deadline, status, reason: why, artifact_path: artifact,
       claimed_at: typeof rec.claimed_at === 'string' && TS_ISO_RE.test(rec.claimed_at) ? rec.claimed_at : null,
       finished_at: new Date(this.cfg.now()).toISOString(), by: 'agent',
     }
     this.writeAtomic(join(this.done, name), JSON.stringify(done) + '\n')
     try { unlinkSync(cp) } catch {}
-    this.event({ task_id: t.task_id, kind: t.kind, status })
+    this.event({ task_id: t.task_id, kind: t.kind, status, ...(why ? { reason: why } : {}) })
     return { ok: true }
   }
 

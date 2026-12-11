@@ -17,14 +17,40 @@ All under `~/.claude/state/agent/` (`EVENTS_STATE_DIR`):
 | `done/<task_id>.json` | `finish`, or the trigger's deadline reaper | outcome |
 | `expired/`, `rejected/` | trigger / this server | withdrawn or refused files |
 | `artifacts/<task_id>.md` | the worker | the task's output |
-| `events.jsonl` | both | `ts task_id kind status` per claim/finish, rotated at 5 MB |
+| `events.jsonl` | both | `ts task_id kind status [reason]` per claim/finish, rotated at 5 MB |
 | `channel-inbound.ts` | this server | epoch seconds of the latest delivery |
 
 A task file holds exactly `task_id`, `kind`, `deadline` (UTC `YYYY-MM-DDTHH:MM:SSZ`) and an
 optional `prompt_ref` (a path inside the state dir). Anything else, a file over 64 KB, a file
 not owned by the user, a symlink or invalid JSON is moved to `rejected/`. No free text crosses
-the channel in either direction: `finish` takes a status (`ok|failed|blocked`) and an artifact
-path, nothing else.
+the channel in either direction: `finish` takes a status (`ok|failed|blocked`), an artifact
+path and a reason code, nothing else.
+
+## Reasons
+
+`finish` records why a task ended `failed` or `blocked` as one code (`REASONS` in `lib.ts`):
+`deadline`, `tool-error`, `auth`, `permission`, `quota`, `needs-alex`, `selfedit-refused`,
+`test-fail`, `input-missing`, `superseded`, `worker-lost`, `other`. Any other value is refused,
+and so is a reason with `ok`. In 0.2.x a `failed` or `blocked` finish without a reason records
+`other`. The code goes into `done/<task_id>.json` (`reason`, `null` for `ok`) and the event
+line. Records written by 0.1.x have `reason: null`; readers treat a missing reason as unknown.
+
+## Artifact front matter
+
+Workers start `artifacts/<task_id>.md` with a front matter block that scripts read instead of
+the body (the plugin itself never opens it):
+
+```
+---
+task_id: <task_id>
+kind: <kind>
+status: running            # ok | failed | blocked | running
+reason: tool-error         # a reason code, with failed or blocked
+project: <slug>            # optional
+untrusted_sources: [web, email]   # subset of web rss bluesky email slack discord github linear imessage calendar
+---
+checkpoint: <one line per step, as the worker goes>
+```
 
 ## Delivery
 
@@ -38,7 +64,7 @@ path, nothing else.
 ## Tools
 
 - `claim(task_id)`: inbox -> claimed. Fails if taken, withdrawn or expired.
-- `finish(task_id, status, artifact_path?)`: writes `done/<task_id>.json`.
+- `finish(task_id, status, artifact_path?, reason?)`: writes `done/<task_id>.json`.
 - `list()`: inbox and claimed tasks (fields only).
 
 ## Use

@@ -20,7 +20,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { appendFileSync, renameSync, statSync, watch } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
-import { Queue, defaultConfig } from './lib.ts'
+import { Queue, REASONS, defaultConfig } from './lib.ts'
 
 const cfg = defaultConfig(process.env, homedir(), process.getuid!())
 const SCAN_MS = /^\d+$/.test(process.env.EVENTS_SCAN_MS ?? '') ? Number(process.env.EVENTS_SCAN_MS) : 2000
@@ -40,7 +40,7 @@ process.on('unhandledRejection', err => log(`unhandled rejection: ${err}`))
 process.on('uncaughtException', err => log(`uncaught exception: ${err}`))
 
 const mcp = new Server(
-  { name: 'events', version: '0.1.0' },
+  { name: 'events', version: '0.2.0' },
   {
     capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
     instructions: [
@@ -48,7 +48,9 @@ const mcp = new Server(
       '',
       'Call claim(task_id) before anything else. If claim fails, the task is taken, withdrawn or expired: do nothing more with it. A task can arrive more than once until it is claimed; claim makes that harmless.',
       '',
-      'After a successful claim, follow the "Scheduled tasks" rules in ~/agent/CLAUDE.md: run the task file in one background subagent, never in the main turn, and call finish(task_id, status, artifact_path) when the subagent reports. status is ok, failed or blocked. There is no summary field: the result lives in the artifact file.',
+      'After a successful claim, follow the "Scheduled tasks" rules in ~/agent/CLAUDE.md: run the task file in one background subagent, never in the main turn, and call finish(task_id, status, artifact_path, reason) when the subagent reports. status is ok, failed or blocked. There is no summary field: the result lives in the artifact file.',
+      '',
+      `reason says why a task ended failed or blocked, as one code: ${REASONS.join(', ')}. Leave it out with ok (it is refused there). Without one, failed and blocked record other.`,
     ].join('\n'),
   },
 )
@@ -68,13 +70,18 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: 'finish',
-      description: 'Record the outcome of a claimed task: status ok, failed or blocked, and optionally the artifact file the worker wrote under ~/.claude/state/agent/artifacts/.',
+      description: 'Record the outcome of a claimed task: status ok, failed or blocked, optionally the artifact file the worker wrote under ~/.claude/state/agent/artifacts/, and for failed or blocked a reason code.',
       inputSchema: {
         type: 'object',
         properties: {
           task_id: { type: 'string' },
           status: { type: 'string', enum: ['ok', 'failed', 'blocked'] },
           artifact_path: { type: 'string', description: 'Absolute path under ~/.claude/state/agent/artifacts/' },
+          reason: {
+            type: 'string',
+            enum: [...REASONS],
+            description: 'Why it ended failed or blocked (omit with ok; failed/blocked without one record other).',
+          },
         },
         required: ['task_id', 'status'],
       },
@@ -107,10 +114,12 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
     }
     case 'finish': {
       const ap = str('artifact_path')
-      const r = queue.finish(str('task_id'), str('status'), ap === '' ? undefined : ap)
+      const rs = str('reason')
+      const r = queue.finish(str('task_id'), str('status'), ap === '' ? undefined : ap, rs === '' ? undefined : rs)
       if (!r.ok) return text(`finish failed: ${r.error}`, true)
-      log(`finished ${str('task_id')} status=${str('status')}`)
-      return text(`finished ${str('task_id')} status=${str('status')}`)
+      const why = str('status') === 'ok' ? '' : ` reason=${rs === '' ? 'other' : rs}`
+      log(`finished ${str('task_id')} status=${str('status')}${why}`)
+      return text(`finished ${str('task_id')} status=${str('status')}${why}`)
     }
     case 'list':
       return text(JSON.stringify(queue.list()))
