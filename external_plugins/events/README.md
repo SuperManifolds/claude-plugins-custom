@@ -34,6 +34,37 @@ path and a reason code, nothing else.
 and so is a reason with `ok`. From 0.2.1 a `failed` or `blocked` finish needs one (0.2.0 recorded
 `other` when it was left out). The code goes into `done/<task_id>.json` (`reason`, `null` for `ok`) and the event
 line. Records written by 0.1.x have `reason: null`; readers treat a missing reason as unknown.
+`agent-trigger` keeps the same list: it puts the reason into its log end line
+(`end error class=failed reason=auth …`) and logs anything outside the list as `reason=invalid`.
+
+## The trigger (`agent-trigger`)
+
+The sender side lives in the dotfiles (`claude/.claude/bin/agent-trigger`; `--help` prints the
+usage). `agent-trigger <kind>` needs a task file `~/agent/tasks/<kind>.md`, writes the inbox file
+and waits for the claim (`--deadline-claim`, default 120 s) and the finish (`--deadline-finish`,
+default 900 s). A missed claim withdraws the file and runs `--fallback <script>`.
+
+| Flag | Effect |
+|---|---|
+| `--fallback-on-miss` | also run the fallback on a missed finish, and when critical quota mode would skip the kind |
+| `--critical-ok` | the kind still runs in critical quota mode |
+| `--must-deliver` | `--critical-ok` plus `--fallback-on-miss`, and the fallback also runs on a `failed` or `blocked` finish |
+| `--return-on-claim` | exit 0 once claimed; a detached child waits for the finish and logs, alerts and falls back as the trigger would |
+| `--detach` | check the arguments, print the task id, run the trigger in the background and exit 0 |
+| `--prompt-ref <file>` | an input file inside the state dir, passed as `prompt_ref` |
+| `--log-name <name>`, `--quiet` | the task-log name; log only, no alerts |
+
+The fallback gets `AGENT_TRIGGER_MISS` (`claim`, `finish` or `critical`), `AGENT_TRIGGER_CLASS`,
+`AGENT_TRIGGER_PROMPT_REF`, `AGENT_TRIGGER_TASK_ID`, `AGENT_TRIGGER_KIND` and, for `failed` or
+`blocked`, `AGENT_TRIGGER_REASON`. `agent-trigger reap` marks claimed tasks past their deadline
+`failed` with reason `deadline`.
+
+Alerts follow the one-voice rule: only the session's own sends reach Alex unmarked. A missed
+claim or finish raises one alert, sent through `claude-notify` with the first line
+`🛠 system alarm, not Minerva`; a `failed` or `blocked` finish is the session's own decision and
+only logs. Triggers include launchd jobs (heartbeat, free time, briefing, digest, routed job
+failures) and `bskyd`, the daemon that holds Minerva's Bluesky session, which turns new mentions,
+replies and quotes into `agent-trigger bsky-reply` with a text-free input file.
 
 ## Artifact front matter
 
