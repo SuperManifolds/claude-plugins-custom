@@ -247,7 +247,7 @@ describe('claim / finish / list', () => {
     expect(q.finish('t1', 'done').ok).toBe(false)
     expect(q.finish('t1', 'ok', '/etc/hosts').ok).toBe(false)
     expect(q.finish('t1', 'ok', join(q.artifacts, 'missing.md')).ok).toBe(false)
-    expect(q.finish('t1', 'blocked').ok).toBe(true)
+    expect(q.finish('t1', 'blocked', undefined, 'needs-alex').ok).toBe(true)
     expect(q.finish('nope', 'ok').ok).toBe(false)
   })
 
@@ -312,18 +312,22 @@ describe('claim / finish / list', () => {
     expect(events().at(-1)).not.toHaveProperty('reason')
   })
 
-  test('finish: failed or blocked without a reason records other (0.2.x default)', () => {
+  test('finish: failed or blocked without a reason is refused and the task stays claimed (0.2.1)', () => {
     const q = mkQueue()
     drop(q, 'f1')
     drop(q, 'b1')
     q.claim('f1')
     q.claim('b1')
-    expect(q.finish('f1', 'failed')).toEqual({ ok: true })
-    expect(q.finish('b1', 'blocked', '')).toEqual({ ok: true })
-    for (const id of ['f1', 'b1']) {
-      expect(JSON.parse(readFileSync(join(q.done, `${id}.json`), 'utf8')).reason).toBe('other')
+    for (const [id, st, rs] of [['f1', 'failed', undefined], ['b1', 'blocked', '']] as const) {
+      const r = q.finish(id, st, undefined, rs)
+      expect(r.ok).toBe(false)
+      if (!r.ok) expect(r.error).toContain(`a ${st} finish needs a reason`)
+      expect(existsSync(join(q.claimed, `${id}.json`))).toBe(true)
+      expect(existsSync(join(q.done, `${id}.json`))).toBe(false)
     }
-    expect(events().filter(e => e.status !== 'claimed').map(e => e.reason)).toEqual(['other', 'other'])
+    expect(events().map(e => e.status)).toEqual(['claimed', 'claimed'])
+    expect(q.finish('f1', 'failed', undefined, 'worker-lost')).toEqual({ ok: true })
+    expect(JSON.parse(readFileSync(join(q.done, 'f1.json'), 'utf8')).reason).toBe('worker-lost')
   })
 
   test('list shows inbox and claimed tasks, fields only', () => {
@@ -407,6 +411,10 @@ describe('watcher end to end (real server process)', () => {
       await waitFor(m => m.id === 5)
       send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'finish', arguments: { task_id: 'e2e2', status: 'failed', reason: 'free text' } } })
       expect((await waitFor(m => m.id === 6)).result.isError).toBe(true)
+      send({ jsonrpc: '2.0', id: 61, method: 'tools/call', params: { name: 'finish', arguments: { task_id: 'e2e2', status: 'failed' } } })
+      const noReason = await waitFor(m => m.id === 61)
+      expect(noReason.result.isError).toBe(true)
+      expect(noReason.result.content[0].text).toContain('needs a reason')
       send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'finish', arguments: { task_id: 'e2e2', status: 'failed', reason: 'auth' } } })
       expect((await waitFor(m => m.id === 7)).result.content[0].text).toBe('finished e2e2 status=failed reason=auth')
       expect(JSON.parse(readFileSync(join(dir, 'done', 'e2e2.json'), 'utf8')).reason).toBe('auth')

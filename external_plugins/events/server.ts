@@ -40,7 +40,7 @@ process.on('unhandledRejection', err => log(`unhandled rejection: ${err}`))
 process.on('uncaughtException', err => log(`uncaught exception: ${err}`))
 
 const mcp = new Server(
-  { name: 'events', version: '0.2.0' },
+  { name: 'events', version: '0.2.1' },
   {
     capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
     instructions: [
@@ -48,9 +48,9 @@ const mcp = new Server(
       '',
       'Call claim(task_id) before anything else. If claim fails, the task is taken, withdrawn or expired: do nothing more with it. A task can arrive more than once until it is claimed; claim makes that harmless.',
       '',
-      'After a successful claim, follow the "Scheduled tasks" rules in ~/agent/CLAUDE.md: run the task file in one background subagent, never in the main turn, and call finish(task_id, status, artifact_path, reason) when the subagent reports. status is ok, failed or blocked. There is no summary field: the result lives in the artifact file.',
+      'After a successful claim, follow the "Scheduled tasks" rules in ~/agent/CLAUDE.md: the task file\'s Handler: line says whether you handle it in this session or brief a background worker, and you review the result and call finish(task_id, status, artifact_path, reason) yourself. status is ok, failed or blocked. There is no summary field: the result lives in the artifact file.',
       '',
-      `reason says why a task ended failed or blocked, as one code: ${REASONS.join(', ')}. Leave it out with ok (it is refused there). Without one, failed and blocked record other.`,
+      `reason says why a task ended failed or blocked, as one code: ${REASONS.join(', ')}. It is required with failed and blocked, and refused with ok.`,
     ].join('\n'),
   },
 )
@@ -80,7 +80,7 @@ mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
           reason: {
             type: 'string',
             enum: [...REASONS],
-            description: 'Why it ended failed or blocked (omit with ok; failed/blocked without one record other).',
+            description: 'Why it ended failed or blocked: required with those, omitted with ok.',
           },
         },
         required: ['task_id', 'status'],
@@ -117,7 +117,7 @@ mcp.setRequestHandler(CallToolRequestSchema, async req => {
       const rs = str('reason')
       const r = queue.finish(str('task_id'), str('status'), ap === '' ? undefined : ap, rs === '' ? undefined : rs)
       if (!r.ok) return text(`finish failed: ${r.error}`, true)
-      const why = str('status') === 'ok' ? '' : ` reason=${rs === '' ? 'other' : rs}`
+      const why = str('status') === 'ok' ? '' : ` reason=${rs}`
       log(`finished ${str('task_id')} status=${str('status')}${why}`)
       return text(`finished ${str('task_id')} status=${str('status')}${why}`)
     }

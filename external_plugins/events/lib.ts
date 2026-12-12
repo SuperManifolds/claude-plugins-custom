@@ -34,7 +34,8 @@ export type Status = (typeof STATUSES)[number]
 // context and into alerts. agent-trigger keeps the same list (its REASONS line).
 export const REASONS = ['deadline', 'tool-error', 'auth', 'permission', 'quota', 'needs-alex', 'selfedit-refused', 'test-fail', 'input-missing', 'superseded', 'worker-lost', 'other'] as const
 export type Reason = (typeof REASONS)[number]
-// finish() without a reason on failed/blocked records this one (0.2.x; a later version requires it).
+// 0.2.0 recorded this one for failed/blocked without a reason. From 0.2.1 (minerva-overhaul Phase 4)
+// finish() requires a reason with failed and blocked; the constant stays for readers of old records.
 export const DEFAULT_REASON: Reason = 'other'
 
 const ID_RE = /^[A-Za-z0-9._-]{1,80}$/
@@ -259,8 +260,8 @@ export class Queue {
     return { ok: true, task: r }
   }
 
-  // finish(id, status, artifactPath?, reason?): reason is one of REASONS, only for failed or
-  // blocked (refused on ok); failed/blocked without one records DEFAULT_REASON.
+  // finish(id, status, artifactPath?, reason?): reason is one of REASONS, required with failed and
+  // blocked (0.2.1), refused with ok.
   finish(id: string, status: string, artifactPath?: string, reason?: string): { ok: true } | { ok: false; error: string } {
     if (!ID_RE.test(id) || id.startsWith('.')) return { ok: false, error: 'invalid task_id' }
     if (!(STATUSES as readonly string[]).includes(status)) return { ok: false, error: 'status must be ok, failed or blocked' }
@@ -270,7 +271,7 @@ export class Queue {
       if (!(REASONS as readonly string[]).includes(reason)) return { ok: false, error: `reason must be one of: ${REASONS.join(', ')}` }
       why = reason as Reason
     } else if (status !== 'ok') {
-      why = DEFAULT_REASON
+      return { ok: false, error: `a ${status} finish needs a reason, one of: ${REASONS.join(', ')}` }
     }
     const name = `${id}.json`
     const cp = join(this.claimed, name)

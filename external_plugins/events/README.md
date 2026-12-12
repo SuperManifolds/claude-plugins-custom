@@ -2,8 +2,8 @@
 
 A channel that hands scheduled work to a long-running Claude Code session. A launchd job
 (`agent-trigger` in Alex's dotfiles) writes a small task file into an inbox; this server
-delivers it to the session as a channel message; the session claims it, runs it in a
-background subagent and finishes it. If the claim or the finish does not arrive in time, the
+delivers it to the session as a channel message; the session claims it, handles it itself or
+briefs a background worker (the task file's `Handler:` line), reviews the result and finishes it. If the claim or the finish does not arrive in time, the
 trigger runs its own fallback.
 
 ## Files
@@ -31,8 +31,8 @@ path and a reason code, nothing else.
 `finish` records why a task ended `failed` or `blocked` as one code (`REASONS` in `lib.ts`):
 `deadline`, `tool-error`, `auth`, `permission`, `quota`, `needs-alex`, `selfedit-refused`,
 `test-fail`, `input-missing`, `superseded`, `worker-lost`, `other`. Any other value is refused,
-and so is a reason with `ok`. In 0.2.x a `failed` or `blocked` finish without a reason records
-`other`. The code goes into `done/<task_id>.json` (`reason`, `null` for `ok`) and the event
+and so is a reason with `ok`. From 0.2.1 a `failed` or `blocked` finish needs one (0.2.0 recorded
+`other` when it was left out). The code goes into `done/<task_id>.json` (`reason`, `null` for `ok`) and the event
 line. Records written by 0.1.x have `reason: null`; readers treat a missing reason as unknown.
 
 ## Artifact front matter
@@ -64,7 +64,8 @@ checkpoint: <one line per step, as the worker goes>
 ## Tools
 
 - `claim(task_id)`: inbox -> claimed. Fails if taken, withdrawn or expired.
-- `finish(task_id, status, artifact_path?, reason?)`: writes `done/<task_id>.json`.
+- `finish(task_id, status, artifact_path?, reason?)`: writes `done/<task_id>.json`; `reason` is
+  required with `failed` and `blocked`.
 - `list()`: inbox and claimed tasks (fields only).
 
 ## Use
