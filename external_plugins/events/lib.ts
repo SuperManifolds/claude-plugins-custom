@@ -19,6 +19,9 @@
 //   deadline    UTC "YYYY-MM-DDTHH:MM:SSZ" (finish deadline)
 //   prompt_ref  optional absolute path of an input file inside stateDir
 //   model_hint  optional worker model while the quota governor is frugal: sonnet | haiku
+//   sent_by     optional name of what queued it, [a-z0-9-]{1,40} (agent-trigger --sent-by,
+//               else the calling script's name), so health-check's selftest and agent-rollback's
+//               probe are told apart; shown in the tag as sent_by="…"
 import {
   appendFileSync, closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync,
   readFileSync, readSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync,
@@ -41,10 +44,11 @@ export const DEFAULT_REASON: Reason = 'other'
 const ID_RE = /^[A-Za-z0-9._-]{1,80}$/
 const KIND_RE = /^[a-z0-9-]{1,40}$/
 const TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
-const KEYS = new Set(['task_id', 'kind', 'deadline', 'prompt_ref', 'model_hint'])
+const KEYS = new Set(['task_id', 'kind', 'deadline', 'prompt_ref', 'model_hint', 'sent_by'])
 const MODEL_HINTS = new Set(['sonnet', 'haiku'])
+const SENT_BY_RE = /^[a-z0-9-]{1,40}$/
 
-export type Task = { task_id: string; kind: string; deadline: string; prompt_ref?: string; model_hint?: string }
+export type Task = { task_id: string; kind: string; deadline: string; prompt_ref?: string; model_hint?: string; sent_by?: string }
 export type Notice = { content: string; meta: Record<string, string> }
 export type RejectReason = 'owner' | 'size' | 'json' | 'schema' | 'type'
 
@@ -77,7 +81,7 @@ export function validateTask(raw: unknown, stateDir: string): Task | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null
   const o = raw as Record<string, unknown>
   for (const k of Object.keys(o)) if (!KEYS.has(k)) return null
-  const { task_id, kind, deadline, prompt_ref, model_hint } = o
+  const { task_id, kind, deadline, prompt_ref, model_hint, sent_by } = o
   if (typeof task_id !== 'string' || !ID_RE.test(task_id) || task_id.startsWith('.')) return null
   if (typeof kind !== 'string' || !KIND_RE.test(kind)) return null
   if (typeof deadline !== 'string' || !TS_RE.test(deadline) || Number.isNaN(Date.parse(deadline))) return null
@@ -89,6 +93,10 @@ export function validateTask(raw: unknown, stateDir: string): Task | null {
   if (model_hint !== undefined) {
     if (typeof model_hint !== 'string' || !MODEL_HINTS.has(model_hint)) return null
     t.model_hint = model_hint
+  }
+  if (sent_by !== undefined) {
+    if (typeof sent_by !== 'string' || !SENT_BY_RE.test(sent_by)) return null
+    t.sent_by = sent_by
   }
   return t
 }
@@ -222,7 +230,7 @@ export class Queue {
   notice(t: Task, attempt: number): Notice {
     const taskFile = join(this.cfg.tasksDir, `${t.kind}.md`)
     const lines = [
-      `Scheduled task ${t.kind}, task_id ${t.task_id}, finish by ${t.deadline}.`,
+      `Scheduled task ${t.kind}, task_id ${t.task_id}, finish by ${t.deadline}${t.sent_by ? `, sent by ${t.sent_by}` : ''}.`,
       `Call claim("${t.task_id}") first. Then follow the "Scheduled tasks" rules in ~/agent/CLAUDE.md: task file ${taskFile}, artifact ${join(this.artifacts, `${t.task_id}.md`)}.`,
     ]
     if (t.prompt_ref) lines.push(`Input file: ${t.prompt_ref}`)
@@ -230,6 +238,7 @@ export class Queue {
     const meta: Record<string, string> = { task_id: t.task_id, kind: t.kind, deadline: t.deadline, attempt: String(attempt) }
     if (t.prompt_ref) meta.prompt_ref = t.prompt_ref
     if (t.model_hint) meta.model_hint = t.model_hint
+    if (t.sent_by) meta.sent_by = t.sent_by
     return { content: lines.join('\n'), meta }
   }
 

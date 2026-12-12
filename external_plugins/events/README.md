@@ -20,8 +20,10 @@ All under `~/.claude/state/agent/` (`EVENTS_STATE_DIR`):
 | `events.jsonl` | both | `ts task_id kind status [reason]` per claim/finish, rotated at 5 MB |
 | `channel-inbound.ts` | this server | epoch seconds of the latest delivery |
 
-A task file holds exactly `task_id`, `kind`, `deadline` (UTC `YYYY-MM-DDTHH:MM:SSZ`) and an
-optional `prompt_ref` (a path inside the state dir). Anything else, a file over 64 KB, a file
+A task file holds exactly `task_id`, `kind`, `deadline` (UTC `YYYY-MM-DDTHH:MM:SSZ`), an
+optional `prompt_ref` (a path inside the state dir), an optional `model_hint` (`sonnet` or
+`haiku`) and an optional `sent_by` (`[a-z0-9-]{1,40}`: what queued the task, shown in
+the tag and the notice). Anything else, a file over 64 KB, a file
 not owned by the user, a symlink or invalid JSON is moved to `rejected/`. No free text crosses
 the channel in either direction: `finish` takes a status (`ok|failed|blocked`), an artifact
 path and a reason code, nothing else.
@@ -52,6 +54,7 @@ default 900 s). A missed claim withdraws the file and runs `--fallback <script>`
 | `--return-on-claim` | exit 0 once claimed; a detached child waits for the finish and logs, alerts and falls back as the trigger would |
 | `--detach` | check the arguments, print the task id, run the trigger in the background and exit 0 |
 | `--prompt-ref <file>` | an input file inside the state dir, passed as `prompt_ref` |
+| `--sent-by <name>` | what queued it, passed as `sent_by` (default: the calling script's name, once the running plugin accepts the key) |
 | `--log-name <name>`, `--quiet` | the task-log name; log only, no alerts |
 
 The fallback gets `AGENT_TRIGGER_MISS` (`claim`, `finish` or `critical`), `AGENT_TRIGGER_CLASS`,

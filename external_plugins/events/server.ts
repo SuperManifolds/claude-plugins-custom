@@ -44,7 +44,7 @@ const mcp = new Server(
   {
     capabilities: { tools: {}, experimental: { 'claude/channel': {} } },
     instructions: [
-      'Scheduled tasks arrive as <channel source="plugin:events:events" task_id="..." kind="..." deadline="..." attempt="...">, sometimes with prompt_ref (an input file under ~/.claude/state/agent). Nobody types these; a launchd job wrote them.',
+      'Scheduled tasks arrive as <channel source="plugin:events:events" task_id="..." kind="..." deadline="..." attempt="...">, sometimes with prompt_ref (an input file under ~/.claude/state/agent) and sent_by (what queued it, e.g. health-check or agent-rollback). Nobody types these; a launchd job wrote them.',
       '',
       'Call claim(task_id) before anything else. If claim fails, the task is taken, withdrawn or expired: do nothing more with it. A task can arrive more than once until it is claimed; claim makes that harmless.',
       '',

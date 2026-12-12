@@ -191,6 +191,26 @@ describe('rejects', () => {
     expect(sent.at(-1)!.meta.model_hint).toBe('haiku')
     expect(sent.at(-1)!.content).toContain('run the worker on model haiku')
   })
+  test('sent_by: a short slug, and it reaches the tag and the notice', async () => {
+    expect(validateTask(task('s', { sent_by: 'health-check' }), dir)).toMatchObject({ sent_by: 'health-check' })
+    expect(validateTask(task('s', { sent_by: 'agent-rollback' }), dir)).not.toBeNull()
+    expect(validateTask(task('s', { sent_by: 'Health Check' }), dir)).toBeNull()
+    expect(validateTask(task('s', { sent_by: '' }), dir)).toBeNull()
+    expect(validateTask(task('s', { sent_by: 7 }), dir)).toBeNull()
+    expect(validateTask(task('s', { sent_by: 'x'.repeat(41) }), dir)).toBeNull()
+    expect(validateTask(task('s', { sent_by: 'a" injected="1' }), dir)).toBeNull()
+    const q = mkQueue({ settleMs: 0 })
+    q.markInitialized()
+    writeFileSync(join(q.inbox, 'sb.json'), JSON.stringify(task('sb', { sent_by: 'health-check' })))
+    writeFileSync(join(q.inbox, 'nb.json'), JSON.stringify(task('nb')))
+    expect((await q.scan()).sort()).toEqual(['nb', 'sb'])
+    const sb = sent.find(n => n.meta.task_id === 'sb')!
+    const nb = sent.find(n => n.meta.task_id === 'nb')!
+    expect(sb.meta.sent_by).toBe('health-check')
+    expect(sb.content).toContain('sent by health-check')
+    expect(nb.meta.sent_by).toBeUndefined()
+    expect(nb.content).not.toContain('sent by')
+  })
   test('bad kind, task_id and deadline', () => {
     expect(validateTask(task('a b'), dir)).toBeNull()
     expect(validateTask(task('ok', { kind: 'Briefing!' }), dir)).toBeNull()
